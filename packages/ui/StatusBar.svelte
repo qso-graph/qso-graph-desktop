@@ -33,6 +33,8 @@
     onOpenLocations?: () => void;
     // Opens the Troubleshooting panel.
     onOpenTroubleshooting?: () => void;
+    onTogglePanel?: () => void;
+    panelOpen?: boolean;
     // A newer version (QGD-FRM-0019): ready to install on restart, or, for a
     // build that cannot install it itself, available from its page. One
     // quiet line, never a dialog; ignored, a ready one installs on quit.
@@ -46,7 +48,7 @@
     activeStation = '',
     onOpenCallsigns,
     onOpenLocations,
-    onOpenTroubleshooting,
+    onOpenTroubleshooting, onTogglePanel, panelOpen = false,
     update,
     onWhatsNew,
     onInstallUpdate,
@@ -76,6 +78,10 @@
         · <button type="button" class="bar-link" id="update-restart-bar" onclick={onRestartToUpdate}>Restart to update</button>
       {/if}
     </span>
+  {/if}
+  {#if onTogglePanel}
+    <button type="button" class="bar-button" aria-expanded={panelOpen} aria-controls="desktop-panel"
+      onclick={onTogglePanel}>{panelOpen ? 'Hide panel' : 'Show panel'}</button>
   {/if}
   {#if onOpenTroubleshooting}
     <button type="button" id="open-troubleshooting" class="bar-button" onclick={onOpenTroubleshooting}

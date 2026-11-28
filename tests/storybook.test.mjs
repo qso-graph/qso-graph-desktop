@@ -76,8 +76,9 @@ describe('QGD-FRM-0009 the gallery is development-only', () => {
       // components that way while the executable JavaScript was clean.
       'dist/**/*', '!dist/renderer/*.map', 'package.json', 'LICENSE', 'NOTICE', 'CHANGELOG.md', 'data/links.json',
       'data/reference-sources.json', 'data/service-profiles.json',
-      'data/extension-grants.json', 'data/extension-sources.json', 'data/extension-limits.json', 'data/integration-limits.json', 'drizzle/**/*'
+      'data/extension-grants.json', 'data/extension-sources.json', 'data/extension-limits.json', 'data/integration-limits.json', 'data/programs.json', 'data/program-limits.json', 'drizzle/**/*'
     ]);
+    expect(manifest.build.extraResources).toEqual([{ from: 'vendor/programs/${os}-${arch}', to: 'programs' }]);
     expect(files, 'nor extensions/ until one exists to ship').not.toContain('extensions');
   });
 

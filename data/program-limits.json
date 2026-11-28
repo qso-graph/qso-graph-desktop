@@ -1,0 +1,7 @@
+{
+  "terminals": 4,
+  "scrollback": 5000,
+  "stopGraceMs": 3000,
+  "pieceBytes": 65536,
+  "drawIntervalMs": 16
+}

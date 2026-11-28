@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { TerminalBridge } from '../terminals/terminal-contract.js';
 import {
   callsignLabel, isCredentialStatus, type Callsign, type Snapshot, type CredentialStatus, type CredentialTest, type ExportResult,
   type BackupPart, type ImportPreview, type ImportResult, type CallsignCommand, type CallsignReply, type ServiceSummary
@@ -111,7 +112,7 @@ window.addEventListener('offline', () => home.setConnection(false));
 
 mount(Shell, {
   target: document.body,
-  props: {
+  props: { terminals: (window as Window & { terminals?: TerminalBridge }).terminals,
     store: shell, home, onChooseTheme: setThemeChoice, onSetExtension: setExtensionEnabled, onUpdateReference: updateReference,
     onSyncTqsl: syncTqsl, onSaveStation: saveStation, onDeleteStation: deleteStation, onSetActiveStation: setActiveStation, onStationFromPark: stationFromPark, onStationChoices: stationChoices, onLookUpParks: lookUpParks, onCountiesAt: countiesAt, onCloseUpdate: closeUpdate, onOpenWhatsNew: openWhatsNew, onCloseWhatsNew: closeWhatsNew, onStationFromSummit: stationFromSummit, onOpenPage: openPage, onAreaChoices: areaChoices, onAreaDefault: areaDefault, onSaveArea: saveArea,
     onSetLevel: setLogLevel, onExport: exportDiagnostics, onSetIntegration: setIntegration,

@@ -33,6 +33,7 @@ export const ALLOWED = {
   // Integrations' native listener (QGD-INT-0001): sockets and the gate,
   // nothing of the product above it.
   'integrations-core': [],
+  'terminals-core': [],
   'logging': [],
   'reference': [],
   'ui': [],
@@ -50,11 +51,12 @@ export const ALLOWED = {
   // credential core or storage (QGD-INT-0001, QGD-INT-0002); extension-api
   // only for the shape of an address, which it shares with the request kinds.
   'integrations': ['logging', 'integrations-core', 'extension-api'],
+  'terminals': ['terminals-core'],
   // The SQLite stores (QGD-ENG-0001). extension-api only for the shape of an
   // application id, which names a folder (QGD-ENG-0018).
   'storage': ['extension-api', 'logging', 'reference'],
-  'main': ['logging', 'callsigns', 'storage', 'integrations', 'reference', 'callsign-core', 'ui', 'extension-api', 'extension-host'],
-  'renderer': ['logging', 'callsigns', 'storage', 'integrations', 'reference', 'callsign-core', 'ui', 'main', 'extension-api']
+  'main': ['logging', 'callsigns', 'storage', 'integrations', 'terminals', 'reference', 'callsign-core', 'ui', 'extension-api', 'extension-host'],
+  'renderer': ['logging', 'callsigns', 'storage', 'integrations', 'terminals', 'reference', 'callsign-core', 'ui', 'main', 'extension-api']
 };
 
 // An application is not a package: QGD-REP-0003 says a built-in application

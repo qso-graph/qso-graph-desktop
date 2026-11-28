@@ -49,7 +49,7 @@ concurrency:
 env:
   # The newest glibc the Linux credential core may need (scripts/build-native.mjs).
   QG_GLIBC_MAX: '2.28'
-  SUITES: keychain-roundtrip,credential-editing,callsign-export,electron-smoke,home-pages,integrations-sim,stations,setup-walk,process-recovery,reference-load,adif-validation,pota-load,axe
+  SUITES: keychain-roundtrip,credential-editing,callsign-export,electron-smoke,home-pages,integrations-sim,terminal-panel,stations,setup-walk,process-recovery,reference-load,adif-validation,pota-load,axe
 
 jobs:
   # What this run is for, decided once:
@@ -309,9 +309,10 @@ jobs:
             aarch64) image=quay.io/pypa/manylinux_2_28_aarch64@sha256:abd1230aa9e4058a74b89d27cd14ba18c0db036d7bfe6e6f219a29ea63c24eb6 ;;
           esac
           mkdir -p .cache
-          docker run --rm -v "$PWD":/w -w /w "$image" bash scripts/core-manylinux.sh .cache/libqg_callsign_core.so .cache/libqg_integrations_core.so
+          docker run --rm -v "$PWD":/w -w /w "$image" bash scripts/core-manylinux.sh .cache/libqg_callsign_core.so .cache/libqg_integrations_core.so .cache/libqg_terminals_core.so
           echo "QG_CALLSIGN_CORE_LIB=$PWD/.cache/libqg_callsign_core.so" >> "$GITHUB_ENV"
           echo "QG_INTEGRATIONS_CORE_LIB=$PWD/.cache/libqg_integrations_core.so" >> "$GITHUB_ENV"
+          echo "QG_TERMINALS_CORE_LIB=$PWD/.cache/libqg_terminals_core.so" >> "$GITHUB_ENV"
       - run: npm ci
       # ADIF's archive and the US county sources, kept between runs rather than
       # fetched each time. Each is pinned by SHA-256, so a cached copy is
@@ -323,6 +324,9 @@ jobs:
           key: sources-${{ hashFiles('data/reference-sources.json', 'data/county-sources.json') }}
       - run: node scripts/fetch-adif.mjs
       - run: node scripts/fetch-counties.mjs
+      - run: node scripts/programs.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: npm run build
       - run: node scripts/fetch-pota.mjs
       - name: Rust formatting and Clippy
@@ -385,9 +389,10 @@ jobs:
             aarch64) image=quay.io/pypa/manylinux_2_28_aarch64@sha256:abd1230aa9e4058a74b89d27cd14ba18c0db036d7bfe6e6f219a29ea63c24eb6 ;;
           esac
           mkdir -p .cache
-          docker run --rm -v "$PWD":/w -w /w "$image" bash scripts/core-manylinux.sh .cache/libqg_callsign_core.so .cache/libqg_integrations_core.so
+          docker run --rm -v "$PWD":/w -w /w "$image" bash scripts/core-manylinux.sh .cache/libqg_callsign_core.so .cache/libqg_integrations_core.so .cache/libqg_terminals_core.so
           echo "QG_CALLSIGN_CORE_LIB=$PWD/.cache/libqg_callsign_core.so" >> "$GITHUB_ENV"
           echo "QG_INTEGRATIONS_CORE_LIB=$PWD/.cache/libqg_integrations_core.so" >> "$GITHUB_ENV"
+          echo "QG_TERMINALS_CORE_LIB=$PWD/.cache/libqg_terminals_core.so" >> "$GITHUB_ENV"
       - run: npm ci
       # ADIF's archive and the US county sources, kept between runs rather than
       # fetched each time. Each is pinned by SHA-256, so a cached copy is
@@ -399,6 +404,9 @@ jobs:
           key: sources-${{ hashFiles('data/reference-sources.json', 'data/county-sources.json') }}
       - run: node scripts/fetch-adif.mjs
       - run: node scripts/fetch-counties.mjs
+      - run: node scripts/programs.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: npm run build
       - run: node scripts/fetch-pota.mjs
       # integrations-sim builds its simulator, qg-interop, with the cargo above
@@ -550,9 +558,10 @@ jobs:
             aarch64) image=quay.io/pypa/manylinux_2_28_aarch64@sha256:abd1230aa9e4058a74b89d27cd14ba18c0db036d7bfe6e6f219a29ea63c24eb6 ;;
           esac
           mkdir -p .cache
-          docker run --rm -v "$PWD":/w -w /w "$image" bash scripts/core-manylinux.sh .cache/libqg_callsign_core.so .cache/libqg_integrations_core.so
+          docker run --rm -v "$PWD":/w -w /w "$image" bash scripts/core-manylinux.sh .cache/libqg_callsign_core.so .cache/libqg_integrations_core.so .cache/libqg_terminals_core.so
           echo "QG_CALLSIGN_CORE_LIB=$PWD/.cache/libqg_callsign_core.so" >> "$GITHUB_ENV"
           echo "QG_INTEGRATIONS_CORE_LIB=$PWD/.cache/libqg_integrations_core.so" >> "$GITHUB_ENV"
+          echo "QG_TERMINALS_CORE_LIB=$PWD/.cache/libqg_terminals_core.so" >> "$GITHUB_ENV"
       - run: npm ci
       # The county data ships in the package, so its sources come first
       # (QGD-STN-0010).
@@ -562,6 +571,9 @@ jobs:
           key: sources-${{ hashFiles('data/reference-sources.json', 'data/county-sources.json') }}
       - run: node scripts/fetch-adif.mjs
       - run: node scripts/fetch-counties.mjs
+      - run: node scripts/programs.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Installers
         if: env.SIGN_MAC != 'true' && env.SIGN_WIN != 'true'
         run: npm run installer
@@ -602,6 +614,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path out\win-unpacked\resources\programs\qg-dxc.exe -PathType Leaf)) { throw 'Missing qg-dxc.exe.' }
           $files = @(Get-ChildItem out\*.exe) + @(Get-ChildItem -Recurse out\win-unpacked -Include *.exe,*.dll,*.node)
           if ($files.Count -lt 10) { throw "Expected the installer and the application's program files; found $($files.Count) file(s)." }
           $bad = 0
@@ -683,6 +696,7 @@ jobs:
           set -euo pipefail
           app=$(ls -d out/mac-arm64/*.app)
           codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --verify --strict --verbose=2 "$app/Contents/Resources/programs/qg-dxc"
           codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(Authority|TeamIdentifier|Runtime)'
           spctl --assess --type execute --verbose=2 "$app"
           xcrun stapler validate "$app"
@@ -1046,6 +1060,7 @@ jobs:
           cargo install cargo-audit --locked --quiet
           cargo audit --file packages/callsign-core/Cargo.lock
           cargo audit --file packages/integrations-core/Cargo.lock
+          cargo audit --file packages/terminals-core/Cargo.lock
 
   # QG Trust in the credential core (#174, QGD-LTW-0001, QGD-LTW-0006): QG
   # Trust's own checks, from the release the core pins, against what the core

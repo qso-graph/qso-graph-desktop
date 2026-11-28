@@ -159,3 +159,14 @@ contextBridge.exposeInMainWorld('appearance', Object.freeze({
 contextBridge.exposeInMainWorld('tqsl', Object.freeze({
   sync: () => ipcRenderer.invoke('tqsl:sync')
 }));
+
+// QG Terminals transports only checked commands and events (QGD-PRC-0005).
+contextBridge.exposeInMainWorld('terminals', Object.freeze({
+  request: (command: unknown) => ipcRenderer.invoke('terminals:request', command),
+  onEvent: (listener: (message: unknown) => void) => {
+    if (typeof listener !== 'function') return () => undefined;
+    const handler = (_event: unknown, message: unknown) => listener(message);
+    ipcRenderer.on('terminals:event', handler);
+    return () => { ipcRenderer.removeListener('terminals:event', handler); };
+  }
+}));

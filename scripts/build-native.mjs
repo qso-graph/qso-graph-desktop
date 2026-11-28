@@ -3,18 +3,18 @@ import { spawnSync } from 'node:child_process';
 import { access, mkdir, copyFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cargoPath } from './cargo-path.mjs';
-// The two native libraries: the credential core, and Integrations' listener
-// (QGD-INT-0001), each its own crate so the process that listens links none
-// of the credential core's code.
+// The credential core, Integrations' listener and QG Terminals are separate
+// libraries so each utility process loads only its own native code.
 //
-// QG_CALLSIGN_CORE_LIB and QG_INTEGRATIONS_CORE_LIB: a library already built
+// QG_CALLSIGN_CORE_LIB, QG_INTEGRATIONS_CORE_LIB and QG_TERMINALS_CORE_LIB: a library already built
 // elsewhere, used as it is. CI builds the Linux ones in a manylinux_2_28
 // container, against glibc 2.28, so the package loads on systems older than
 // the runner: the Ubuntu 24.04 build needed glibc 2.39 and would not load on
 // Pi OS Bookworm (2.36), Debian 12 or Rocky 9 (2.34). Electron itself needs 2.25.
 const CRATES = [
   { crate: 'callsign-core', library: 'qg_callsign_core', out: 'callsign.node', prebuilt: process.env.QG_CALLSIGN_CORE_LIB, what: 'The credential core' },
-  { crate: 'integrations-core', library: 'qg_integrations_core', out: 'integrations.node', prebuilt: process.env.QG_INTEGRATIONS_CORE_LIB, what: 'The Integrations listener' }
+  { crate: 'integrations-core', library: 'qg_integrations_core', out: 'integrations.node', prebuilt: process.env.QG_INTEGRATIONS_CORE_LIB, what: 'The Integrations listener' },
+  { crate: 'terminals-core', library: 'qg_terminals_core', out: 'terminals.node', prebuilt: process.env.QG_TERMINALS_CORE_LIB, what: 'QG Terminals' }
 ];
 // Cargo names the library for the platform it built on.
 const named = library => ({ darwin: `lib${library}.dylib`, linux: `lib${library}.so`, win32: `${library}.dll` })[process.platform];
@@ -22,7 +22,7 @@ await mkdir('dist/native', { recursive: true });
 for (const { crate, library, out, prebuilt, what } of CRATES) {
   if (!prebuilt) {
     const cargo = await cargoPath();
-    const run = spawnSync(cargo, ['build', '--release', '--manifest-path', `packages/${crate}/Cargo.toml`], { stdio: 'inherit' });
+    const run = spawnSync(cargo, ['build', '--release', '--locked', '--manifest-path', `packages/${crate}/Cargo.toml`], { stdio: 'inherit' });
     if (run.status !== 0) process.exit(run.status || 1);
   }
   const file = named(library);

@@ -16,11 +16,13 @@
 //
 // "Not shipped" is a check on what was built, never a statement of intent.
 import asar from '@electron/asar';
-import { resolve, sep } from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { lstat, readFile, readdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { validateManifest } from '../dist/extension-api/manifest.js';
 import { grantIds, validateGrantRegister } from '../dist/extension-api/grants.js';
+import { isProgramLimits, parseProgramRegister, programBinary } from '../dist/terminals/program-register.js';
 
 // Where electron-builder leaves the unpacked application on each platform.
 const CANDIDATES = [
@@ -160,6 +162,38 @@ else notes.push(`${scanned.length} dist entr(ies) read, including every source m
   if (stale.length === 0 && !resources.includes('postgres')) {
     notes.push('no PostgreSQL in the package: no dist/engine, no build register, no pg, no Resources/postgres; the storage process and its SQL are there');
   }
+}
+
+// QGD-PGM-0002 and QGD-PGM-0009: the native host and the pinned program
+// ship, while the test executable and release archives stay out.
+try {
+  const program = parseProgramRegister(JSON.parse(extract('data/programs.json')));
+  if (!isProgramLimits(JSON.parse(extract('data/program-limits.json')))) failures.push('packaged terminal limits are invalid');
+  for (const wanted of ['dist/native/terminals.node', 'dist/terminals/terminals-service.js']) {
+    if (!entries.includes(`/${wanted}`) && !entries.includes(wanted)) failures.push(`${wanted} is not in the archive`);
+  }
+  if (entries.some(entry => /qg-terminal-fixture|vendor\/programs/.test(entry))) {
+    failures.push('a test program or raw program archive is present in app.asar');
+  }
+  const directory = join(dirname(archive), 'programs');
+  const binary = programBinary(process.platform);
+  const bundled = join(directory, binary);
+  const files = await readdir(directory);
+  if (files.length !== 1 || files[0] !== binary || !(await lstat(bundled)).isFile()) {
+    failures.push('programs resources must hold only the bundled program');
+  } else if (process.platform === 'linux') {
+    const arch = basename(dirname(dirname(archive))).includes('arm64') || process.arch === 'arm64' ? 'arm64' : 'x64';
+    const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+    const pinned = program.assets[`linux-${arch}`];
+    const archiveHash = hash(await readFile(join('vendor', 'programs', pinned.file)));
+    if (archiveHash !== pinned.sha256
+      || hash(await readFile(bundled)) !== hash(await readFile(join('vendor', 'programs', `linux-${arch}`, binary)))) {
+      failures.push('bundled qg-dxc differs from the pinned Linux release');
+    }
+  }
+  notes.push(`checked the bundled program resources for ${binary}`);
+} catch {
+  failures.push('the bundled program, its resources directory or its register could not be checked');
 }
 
 // --------------------------------------------------------------------------

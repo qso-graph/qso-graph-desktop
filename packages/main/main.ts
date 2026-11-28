@@ -37,6 +37,7 @@ import { startWhatsNewBroker } from './whats-new.js';
 import { isDailyVersion, isLabVersion, isOfferedVersion } from './update-contract.js';
 import { snapshots } from './snapshots.js';
 import { startExtensionBroker } from './extension-broker.js';
+import { startTerminalsBroker } from './terminals-broker.js';
 import { startIntegrationsBroker, type IntegrationsBroker } from './integrations-broker.js';
 import { extensionDirectories } from './extension-directories.js';
 import { sourceFixtures } from './source-fixtures.js';
@@ -185,7 +186,8 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   // Before whenReady and before any utility fork, only the lock winner
   // recovers proven processes from the prior run.
-  const processRun = await startProcessRun(true, app.getPath('userData'), systemProcessTable());
+  const processTable = systemProcessTable();
+  const processRun = await startProcessRun(true, app.getPath('userData'), processTable);
   app.on('second-instance', () => {
     const window = BrowserWindow.getAllWindows()[0];
     if (window?.isMinimized()) window.restore();
@@ -506,6 +508,14 @@ if (!app.requestSingleInstanceLock()) {
       settingChanged = key => { if (key === 'grants') following.reconcile(); };
     }
 
+    const terminalDirectory = app.isPackaged ? join(process.resourcesPath, 'programs')
+      : join(app.getAppPath(), 'vendor', 'programs', `${process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`);
+    const stopTerminals = startTerminalsBroker({
+      appDirectory: app.getAppPath(), resourcesDirectory: terminalDirectory, saved: load().panel,
+      save: panel => save({ ...load(), panel }), table: processTable,
+      captureProgram: (pid, parent) => processRun?.captureProgram(pid, parent)
+    });
+
     // Updates (QGD-FRM-0019): asked once a day through the credential core,
     // applied as the application quits. A development run or a pull
     // request's build never asks: its version is neither a release nor a
@@ -538,15 +548,15 @@ if (!app.requestSingleInstanceLock()) {
       ask: startWindowCloseBroker(),
       quit: () => app.quit(),
       stop: async () => {
-        // Freeze the journal before will-quit may start the detached updater.
-        processRun?.stop();
         stopTqslSync();
         homeBroker?.stop();
         extensionBroker?.stop();
         updater.stop();
         stopCallsignBroker(); stopSettingsBroker(); stopWhatsNew(); stopAppearanceBroker(); links.stop(); stopLogsBroker();
-        await Promise.allSettled([integrations?.stop(), storageBroker.stop()
+        await Promise.allSettled([stopTerminals(), integrations?.stop(), storageBroker.stop()
           .catch(() => log.warn({}, 'storage did not close cleanly'))]);
+        // Freeze the journal before will-quit may start the detached updater.
+        processRun?.stop();
         // Broker shutdown closes ports/stores first; then end any remaining
         // recorded child (including descendants), checking its OS identity.
         await processRun?.endChildren().catch(() => log.warn({}, 'application children did not close cleanly'));
