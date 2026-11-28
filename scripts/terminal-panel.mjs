@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // P15's window cases, with no extensions and an empty home for qg-dxc.
 import { _electron as electron, expect as testExpect } from '@playwright/test';
-import { cp, mkdir, mkdtemp, readFile, realpath, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -38,8 +38,10 @@ await writeFile(traceFile, '');
 let app;
 
 async function fixtureIdentity() {
-  const path = await realpath(fixturePath);
-  const child = listProcesses().find(entry => entry.command.includes(path));
+  // By file name: on Windows the program may be started from the temp folder's
+  // short 8.3 name (RUNNER~1) while realpath gives the long one, so a whole
+  // path does not match. The journal check below proves it is the run's child.
+  const child = listProcesses().find(entry => entry.command.toLowerCase().includes(binary.toLowerCase()));
   if (!child) return;
   const journal = readRunRecord(JSON.parse(await readFile(join(userData, 'process-run.json'), 'utf8')));
   return journal?.children.find(entry => entry.pid === child.pid && entry.parent.pid === child.ppid);
