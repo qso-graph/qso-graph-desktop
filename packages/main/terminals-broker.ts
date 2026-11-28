@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { app, ipcMain, utilityProcess, type UtilityProcess, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { allowsSender } from '../callsigns/callsign-contract.js';
 import { createLogger } from '../logging/logger.js';
 import { isProgramLimits, parseProgramRegister, type ProgramInfo } from '../terminals/program-register.js';
 import {
   isFromTerminals, isTerminalCommand, TERMINAL_CHANNEL, TERMINAL_EVENT,
-  type PanelSettings, type TerminalEntry, type TerminalEvent, type TerminalReply, type TerminalView, type ToTerminals
+  type FromTerminals, type PanelSettings, type TerminalEntry, type TerminalEvent, type TerminalReply, type TerminalView, type ToTerminals
 } from '../terminals/terminal-contract.js';
 import { recordUtilityProcess } from './process-run.js';
 import { sameProcess, startedNoEarlier, type ProcessIdentity, type ProcessTable } from './process-platform.js';
@@ -63,7 +63,20 @@ export function startTerminalsBroker(options: Options) {
     if (receiver && !receiver.isDestroyed()) receiver.send(TERMINAL_EVENT, event);
   };
   const publish = () => { revision++; say({ type: 'view', view: view() }); };
-  const send = (message: ToTerminals) => worker?.postMessage(message);
+  const report = test && process.env.QG_DESKTOP_TERMINAL_REPORT;
+  function trace(message: ToTerminals | FromTerminals | { type: 'worker-exit'; id: string; run: number; code: number }): void {
+    if (!report || !('id' in message) || entries.get(message.id)?.program !== FIXTURE.id) return;
+    const record = { at: Date.now(), type: message.type, id: message.id, run: message.run,
+      ...('seq' in message && { seq: message.seq }),
+      ...('bytes' in message && { length: message.bytes.byteLength }),
+      ...(message.type === 'exit' && { code: message.exit.code }),
+      ...(message.type === 'worker-exit' && { code: message.code }) };
+    appendFileSync(join(report, 'ipc.jsonl'), JSON.stringify(record) + '\n');
+  }
+  const send = (message: ToTerminals) => {
+    trace(message);
+    worker?.postMessage(message);
+  };
   const refused = (error: string): TerminalReply => ({ ok: false, error });
   const answer = (created: string | null = null): TerminalReply => ({ ok: true, view: view(), created });
   const saved = (nextLayout = layout, nextEntries = [...entries.values()]) => options.save({
@@ -102,6 +115,7 @@ export function startTerminalsBroker(options: Options) {
     recordUtilityProcess(child);
     child.on('message', (data: unknown) => {
       if (worker !== child || !isFromTerminals(data) || data.type === 'closed') return;
+      trace(data);
       const entry = entries.get(data.id);
       if (!entry || data.run !== entry.run || entry.state === 'stopped') return;
       switch (data.type) {
@@ -135,7 +149,7 @@ export function startTerminalsBroker(options: Options) {
       }
       publish();
     });
-    child.once('exit', () => {
+    child.once('exit', code => {
       if (worker !== child) return;
       worker = undefined;
       for (const identity of identities.values()) {
@@ -145,7 +159,10 @@ export function startTerminalsBroker(options: Options) {
       }
       identities.clear();
       for (const entry of entries.values()) {
-        if (entry.state !== 'stopped') ended(entry, null, 'The terminal service stopped.');
+        if (entry.state !== 'stopped') {
+          trace({ type: 'worker-exit', id: entry.id, run: entry.run, code });
+          ended(entry, null, 'The terminal service stopped.');
+        }
       }
       publish();
       if (!closing) scheduleRestart();

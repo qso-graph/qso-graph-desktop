@@ -20,6 +20,7 @@ const post = (message: FromTerminals) => parent.postMessage(message);
 const [root, mode, home] = process.argv.slice(2);
 const fixtureEnabled = mode === 'test';
 const fixture = process.platform === 'win32' ? 'qg-terminal-fixture.exe' : 'qg-terminal-fixture';
+const report = fixtureEnabled && process.env.QG_DESKTOP_TERMINAL_REPORT;
 const environment: TerminalEnvironment = { home, lang: process.env.LANG, lcAll: process.env.LC_ALL,
   xdgConfigHome: process.env.XDG_CONFIG_HOME, userProfile: process.env.USERPROFILE, appData: process.env.APPDATA,
   localAppData: process.env.LOCALAPPDATA, systemRoot: process.env.SystemRoot };
@@ -84,7 +85,8 @@ parent.on('message', event => {
     if (session || sessions.size >= policy.terminals || (message.program !== program.id && !fixtureEnabled)) return;
     const test = message.program === 'terminal-test';
     try {
-      const pty = new native.TerminalProcess(programPath(test), test ? ['tui'] : program.args, environment,
+      const env = test && report ? { ...environment, fixturePtyHex: join(report, `${id}-${run}.hex`) } : environment;
+      const pty = new native.TerminalProcess(programPath(test), test ? ['tui'] : program.args, env,
         message.cols, message.rows, policy.pieceBytes);
       sessions.set(id, { run, pty, seq: 0, waiting: false, exit: null });
       post({ type: 'started', id, run, pid: pty.pid() });

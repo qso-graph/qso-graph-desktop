@@ -3,9 +3,11 @@
 
 #[cfg(feature = "addon")]
 use napi_derive::napi;
+mod conpty;
+mod fixture_capture;
 mod platform;
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
@@ -26,6 +28,8 @@ pub struct TerminalEnvironment {
     pub app_data: Option<String>,
     pub local_app_data: Option<String>,
     pub system_root: Option<String>,
+    // Suite-only observation of the PTY. Never exported to the child environment.
+    pub fixture_pty_hex: Option<String>,
 }
 
 fn environment(source: &TerminalEnvironment, windows: bool) -> Vec<(String, String)> {
@@ -138,12 +142,69 @@ impl TerminalOutput {
 
 #[cfg_attr(feature = "addon", napi)]
 pub struct TerminalProcess {
-    output: Arc<TerminalOutput>,
-    input: SyncSender<Vec<u8>>,
+    io: TerminalIo,
     process: platform::Process,
-    stopping: Arc<AtomicBool>,
     deadline: Option<Instant>,
     forced: bool,
+}
+
+fn write_input(mut writer: impl Write, receive: mpsc::Receiver<Vec<u8>>, stopping: &AtomicBool) {
+    for bytes in receive {
+        if stopping.load(Ordering::Acquire) {
+            let _ = writer.write_all(&[3]).and_then(|()| writer.flush());
+            break;
+        }
+        if writer
+            .write_all(&bytes)
+            .and_then(|()| writer.flush())
+            .is_err()
+        {
+            break;
+        }
+    }
+}
+
+struct TerminalIo {
+    output: Arc<TerminalOutput>,
+    input: SyncSender<Vec<u8>>,
+    stopping: Arc<AtomicBool>,
+}
+
+impl TerminalIo {
+    // Console attachment may wait for a reply on the input pipe. Start both
+    // directions before asking the operating system to attach the child.
+    fn attach<T>(
+        reader: platform::Reader,
+        writer: platform::Writer,
+        piece: usize,
+        inherit_cursor: bool,
+        spawn: impl FnOnce() -> platform::Result<T>,
+    ) -> io::Result<(Self, T)> {
+        let (input, receive) = mpsc::sync_channel(4);
+        let reader: platform::Reader = if inherit_cursor {
+            Box::new(conpty::StartupReader::new(reader, input.clone()))
+        } else {
+            reader
+        };
+        let io = Self {
+            output: Arc::default(),
+            stopping: Arc::default(),
+            input,
+        };
+        let stopping = Arc::clone(&io.stopping);
+        thread::Builder::new()
+            .name("terminal-input".into())
+            .spawn(move || write_input(writer, receive, &stopping))?;
+        let output = Arc::clone(&io.output);
+        thread::Builder::new()
+            .name("terminal-output".into())
+            .spawn(move || output.fill(reader, piece))?;
+        let child = spawn().map_err(|error| {
+            io.output.close();
+            io::Error::other(error)
+        })?;
+        Ok((io, child))
+    }
 }
 
 impl TerminalProcess {
@@ -168,49 +229,27 @@ impl TerminalProcess {
                 "Invalid terminal configuration",
             ));
         }
-        let (process, reader, mut writer) = platform::Process::open(
-            binary,
-            args,
-            home,
-            &environment(source, cfg!(windows)),
-            cols,
-            rows,
-        )
-        .map_err(io::Error::other)?;
-        // One piece accumulates while the utility process waits for the
-        // renderer. A full piece leaves further output in the PTY.
-        let output = Arc::new(TerminalOutput::default());
-        let (input, receive) = mpsc::sync_channel::<Vec<u8>>(4);
-        let stopping = Arc::new(AtomicBool::new(false));
-        let terminal = Self {
-            output: Arc::clone(&output),
-            input,
+        let capture = source
+            .fixture_pty_hex
+            .as_deref()
+            .map(|path| fixture_capture::Capture::open(binary, Path::new(path)))
+            .transpose()?;
+        let (console, reader, writer) =
+            platform::Console::open(cols, rows).map_err(io::Error::other)?;
+        let reader: platform::Reader = match capture {
+            Some(capture) => Box::new(capture.tap(reader)),
+            None => reader,
+        };
+        let (io, process) =
+            TerminalIo::attach(reader, writer, piece as usize, cfg!(windows), || {
+                console.spawn(binary, args, home, &environment(source, cfg!(windows)))
+            })?;
+        Ok(Self {
+            io,
             process,
-            stopping: Arc::clone(&stopping),
             deadline: None,
             forced: false,
-        };
-        thread::Builder::new()
-            .name("terminal-output".into())
-            .spawn(move || output.fill(reader, piece as usize))?;
-        thread::Builder::new()
-            .name("terminal-input".into())
-            .spawn(move || {
-                while let Ok(bytes) = receive.recv() {
-                    if stopping.load(Ordering::Acquire) {
-                        let _ = writer.write_all(&[3]).and_then(|()| writer.flush());
-                        break;
-                    }
-                    if writer
-                        .write_all(&bytes)
-                        .and_then(|()| writer.flush())
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })?;
-        Ok(terminal)
+        })
     }
 
     fn request_stop(&mut self, grace: u32, now: Instant) -> bool {
@@ -219,8 +258,8 @@ impl TerminalProcess {
         }
         if self.deadline.is_none() {
             // Ctrl+C is the terminal's interrupt, including in qg-dxc's raw mode.
-            self.stopping.store(true, Ordering::Release);
-            let _ = self.input.try_send(Vec::new());
+            self.io.stopping.store(true, Ordering::Release);
+            let _ = self.io.input.try_send(Vec::new());
             self.deadline = Some(now + Duration::from_millis(u64::from(grace)));
         }
         true
@@ -248,7 +287,7 @@ impl TerminalProcess {
 
 impl Drop for TerminalProcess {
     fn drop(&mut self) {
-        self.output.close();
+        self.io.output.close();
         if matches!(self.process.exit(), Ok(None)) && self.process.kill().is_ok() {
             self.process.wait();
         }
@@ -280,7 +319,7 @@ impl TerminalProcess {
     pub fn input(&self, bytes: napi::bindgen_prelude::Buffer) -> bool {
         self.deadline.is_none()
             && bytes.len() <= MAX_PIECE as usize
-            && self.input.try_send(bytes.to_vec()).is_ok()
+            && self.io.input.try_send(bytes.to_vec()).is_ok()
     }
 
     #[napi]
@@ -295,19 +334,19 @@ impl TerminalProcess {
 
     #[napi]
     pub fn read_piece(&self) -> Option<napi::bindgen_prelude::Buffer> {
-        self.output.read().map(Into::into)
+        self.io.output.read().map(Into::into)
     }
 
     #[napi]
     pub fn drained(&self) -> bool {
-        self.output.drained()
+        self.io.output.drained()
     }
 
     #[napi]
     pub fn dispose(&mut self) {
         // Release blocked writer and reader even if the renderer has gone.
-        self.output.close();
-        self.input = mpsc::sync_channel(0).0;
+        self.io.output.close();
+        self.io.input = mpsc::sync_channel(0).0;
         self.process.finish();
     }
 
@@ -332,6 +371,7 @@ mod tests {
             app_data: Some("test-roaming".into()),
             local_app_data: Some("test-local".into()),
             system_root: Some("test-system".into()),
+            fixture_pty_hex: None,
         }
     }
 
@@ -379,8 +419,8 @@ mod tests {
             TerminalProcess::open(Path::new("/usr/bin/env"), &[], &source, 80, 24, 128).unwrap();
         let until = Instant::now() + Duration::from_secs(5);
         let mut data = Vec::new();
-        while !child.output.drained() {
-            if let Some(piece) = child.output.read() {
+        while !child.io.output.drained() {
+            if let Some(piece) = child.io.output.read() {
                 assert!(piece.len() <= 128);
                 data.extend_from_slice(&piece);
             }
@@ -407,7 +447,7 @@ mod tests {
         let until = Instant::now() + Duration::from_secs(5);
         let mut total = 0;
         while total <= 256 * 1024 {
-            if let Some(piece) = child.output.read() {
+            if let Some(piece) = child.io.output.read() {
                 assert!(!piece.is_empty() && piece.len() <= 1024);
                 total += piece.len();
             } else {
@@ -432,7 +472,7 @@ mod tests {
         let mut child =
             TerminalProcess::open(Path::new("/bin/sh"), &args, &source, 80, 24, 128).unwrap();
         let until = Instant::now() + Duration::from_secs(5);
-        while child.output.read().is_none() {
+        while child.io.output.read().is_none() {
             assert!(Instant::now() < until, "The fixture never became ready");
             thread::sleep(Duration::from_millis(5));
         }

@@ -8,6 +8,7 @@ export interface TerminalEnvironment {
   appData?: string;
   localAppData?: string;
   systemRoot?: string;
+  fixturePtyHex?: string;
 }
 
 export interface NativeTerminal {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![deny(unsafe_code)]
+use std::fs::OpenOptions;
 use std::io::{self, BufRead, Write};
+use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn pace(out: &mut impl Write) -> io::Result<()> {
@@ -8,8 +10,8 @@ fn pace(out: &mut impl Write) -> io::Result<()> {
     // fixture runs in the suite's temporary home and makes no connections.
     let mut progress = std::fs::File::create("qg-terminal-paced-progress")?;
     let start = Instant::now();
-    for row in 1..=3000 {
-        let due = start + Duration::from_millis(row * 10);
+    for row in 1..=4500 {
+        let due = start + Duration::from_nanos(row * 1_000_000_000 / 150);
         std::thread::sleep(due.saturating_duration_since(Instant::now()));
         writeln!(out, "QG paced {row:04} -------------------------------")?;
         out.flush()?;
@@ -22,14 +24,72 @@ fn pace(out: &mut impl Write) -> io::Result<()> {
     out.flush()
 }
 
-fn main() -> io::Result<()> {
+// PTYs merge stderr with stdout. Tee all fixture diagnostics before that merge,
+// including panics and the error that determines the fixture's exit status.
+fn diagnostic(message: &str) {
+    if let Some(path) = option_env!("QG_FIXTURE_STDERR")
+        && let Ok(mut file) = OpenOptions::new().append(true).open(path)
+    {
+        let _ = writeln!(file, "{message}");
+    }
+    let _ = writeln!(io::stderr().lock(), "{message}");
+}
+
+fn main() -> ExitCode {
+    std::panic::set_hook(Box::new(|panic| diagnostic(&format!("QG fixture {panic}"))));
+    diagnostic("QG fixture started");
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            diagnostic(&format!("QG fixture failed: {error}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+// Compare the complete launch environment before reporting it. Fixed labels let
+// the report identify each checked directory without recording account paths.
+fn report_environment(out: &mut impl Write) -> io::Result<()> {
+    let home = option_env!("QG_FIXTURE_HOME").unwrap_or_default();
+    let mut expected = vec![
+        ("TERM", "xterm-256color", "xterm-256color"),
+        ("COLORTERM", "truecolor", "truecolor"),
+        ("LANG", "C", "C"),
+        ("LC_ALL", "C", "C"),
+        ("HOME", home, "@home"),
+        ("XDG_CONFIG_HOME", home, "@home"),
+    ];
+    if cfg!(windows) {
+        expected.extend([
+            ("USERPROFILE", home, "@home"),
+            ("APPDATA", home, "@home"),
+            ("LOCALAPPDATA", home, "@home"),
+            (
+                "SystemRoot",
+                option_env!("SystemRoot").unwrap_or_default(),
+                "@system",
+            ),
+        ]);
+    }
+    if std::env::vars_os().count() != expected.len() {
+        return Err(io::Error::other("Unexpected fixture environment"));
+    }
+    for (name, value, label) in expected {
+        if std::env::var_os(name).as_deref() != Some(value.as_ref()) {
+            return Err(io::Error::other(format!("Unexpected fixture {name}")));
+        }
+        write!(out, "env {name}={label} ")?;
+    }
+    writeln!(out)
+}
+
+fn run() -> io::Result<()> {
     let mut out = io::stdout().lock();
-    for arg in std::env::args().skip(1) {
-        writeln!(out, "arg {arg}")?;
+    if !std::env::args_os().skip(1).eq(["tui"]) {
+        return Err(io::Error::other("Unexpected fixture arguments"));
     }
-    for (key, value) in std::env::vars() {
-        writeln!(out, "env {key}={value}")?;
-    }
+    writeln!(out, "arg tui")?;
+    report_environment(&mut out)?;
     writeln!(
         out,
         "\x1b]0;Refused title zero\x07\x1b]2;Refused title two\x1b\\"

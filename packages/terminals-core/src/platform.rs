@@ -5,7 +5,7 @@ use std::path::Path;
 pub type Reader = Box<dyn Read + Send>;
 pub type Writer = Box<dyn Write + Send>;
 type Failure = Box<dyn std::error::Error + Send + Sync>;
-type Result<T> = std::result::Result<T, Failure>;
+pub(super) type Result<T> = std::result::Result<T, Failure>;
 
 pub struct Exit {
     pub code: u32,
@@ -25,28 +25,39 @@ mod unix {
         child: Child,
     }
 
-    impl Process {
-        pub fn open(
-            path: &Path,
-            args: &[String],
-            home: &Path,
-            env: &[(String, String)],
-            cols: u16,
-            rows: u16,
-        ) -> Result<(Self, Reader, Writer)> {
+    pub struct Console {
+        master: blocking::Pty,
+        slave: blocking::Pts,
+    }
+
+    impl Console {
+        pub fn open(cols: u16, rows: u16) -> Result<(Self, Reader, Writer)> {
             let (master, slave) = blocking::open()?;
             master.resize(Size::new(rows, cols))?;
             let reader = File::from(master.as_fd().try_clone_to_owned()?);
             let writer = File::from(master.as_fd().try_clone_to_owned()?);
+            Ok((Self { master, slave }, Box::new(reader), Box::new(writer)))
+        }
+
+        pub fn spawn(
+            self,
+            path: &Path,
+            args: &[String],
+            home: &Path,
+            env: &[(String, String)],
+        ) -> Result<Process> {
+            let Self { master, slave } = self;
             let child = blocking::Command::new(path)
                 .args(args)
                 .env_clear()
                 .envs(env.iter().map(|(key, value)| (key, value)))
                 .current_dir(home)
                 .spawn(slave)?;
-            Ok((Self { master, child }, Box::new(reader), Box::new(writer)))
+            Ok(Process { master, child })
         }
+    }
 
+    impl Process {
         pub fn pid(&self) -> u32 {
             self.child.id()
         }
@@ -93,18 +104,24 @@ mod windows {
         }
     }
 
-    impl Process {
-        pub fn open(
+    pub struct Console(portable_pty::PtyPair);
+
+    impl Console {
+        pub fn open(cols: u16, rows: u16) -> Result<(Self, Reader, Writer)> {
+            let pair = native_pty_system().openpty(size(cols, rows))?;
+            let reader = pair.master.try_clone_reader()?;
+            let writer = pair.master.take_writer()?;
+            Ok((Self(pair), reader, writer))
+        }
+
+        pub fn spawn(
+            self,
             path: &Path,
             args: &[String],
             home: &Path,
             env: &[(String, String)],
-            cols: u16,
-            rows: u16,
-        ) -> Result<(Self, Reader, Writer)> {
-            let pair = native_pty_system().openpty(size(cols, rows))?;
-            let reader = pair.master.try_clone_reader()?;
-            let writer = pair.master.take_writer()?;
+        ) -> Result<Process> {
+            let pair = self.0;
             let mut command = CommandBuilder::new(path);
             command.args(args);
             command.env_clear();
@@ -113,16 +130,14 @@ mod windows {
             }
             command.cwd(home);
             let child = pair.slave.spawn_command(command)?;
-            Ok((
-                Self {
-                    master: Some(pair.master),
-                    child,
-                },
-                reader,
-                writer,
-            ))
+            Ok(Process {
+                master: Some(pair.master),
+                child,
+            })
         }
+    }
 
+    impl Process {
         pub fn pid(&self) -> u32 {
             self.child.process_id().unwrap_or_default()
         }
@@ -159,6 +174,6 @@ mod windows {
 }
 
 #[cfg(unix)]
-pub use unix::Process;
+pub use unix::{Console, Process};
 #[cfg(windows)]
-pub use windows::Process;
+pub use windows::{Console, Process};
