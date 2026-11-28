@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sameProcess, type ProcessIdentity, type ProcessTable } from './process-platform.js';
+import { sameProcess, type ProcessIdentity, type ProcessTable, startedNoEarlier } from './process-platform.js';
 
 interface Child extends ProcessIdentity { parent: ProcessIdentity }
 interface RunRecord { version: 1; run: string; at: number; root: ProcessIdentity; children: Child[] }
@@ -61,7 +61,10 @@ export async function beginProcessRun(wonLock: boolean, deps: RunDependencies) {
   if (previous) {
     // Refuse any record containing the current instance, even if damaged or
     // accidentally copied from it. Parents outlive no unverified tree-kill.
-    const entries = [previous.root, ...previous.children];
+    // A record written before #222 may hold a process older than the parent it
+    // names, adopted by a reused parent id on Windows: it was never ours, and is
+    // left alone.
+    const entries = [previous.root, ...previous.children.filter(child => startedNoEarlier(child, child.parent))];
     if (!entries.some(p => sameProcess(p, current))) {
       for (const old of [...entries].reverse()) {
         if (deps.table.read().some(row => sameProcess(row, old))) deps.table.end(old);
@@ -83,7 +86,7 @@ export async function beginProcessRun(wonLock: boolean, deps: RunDependencies) {
       added = false;
       for (const row of table) {
         if (live.some(p => sameProcess(p, row))) continue;
-        const parent = live.find(p => p.pid === row.ppid);
+        const parent = live.find(p => p.pid === row.ppid && startedNoEarlier(row, p));
         if (!parent) continue;
         if (record.children.length >= 4096) throw new Error('Too many application processes.');
         const child = { pid: row.pid, start: row.start, parent: { pid: parent.pid, start: parent.start } };
