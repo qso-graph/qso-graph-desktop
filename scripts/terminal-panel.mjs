@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // P15's window cases, with no extensions and an empty home for qg-dxc.
 import { _electron as electron, expect as testExpect } from '@playwright/test';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -29,6 +29,12 @@ const saved = join(userData, 'settings.json');
 const fixtures = join('packages', 'terminals-core', 'target', 'release', 'examples');
 const fixturePath = join(cwd, fixtures, binary);
 const table = systemProcessTable();
+await mkdir('report', { recursive: true });
+const diagnostics = await mkdtemp(resolve('report', 'terminal-panel-'));
+const stderrFile = join(diagnostics, 'fixture.stderr');
+const traceFile = join(diagnostics, 'ipc.jsonl');
+await writeFile(stderrFile, '');
+await writeFile(traceFile, '');
 let app;
 
 async function fixtureIdentity() {
@@ -42,7 +48,7 @@ const exists = identity => table.read().some(row => sameProcess(row, identity));
 
 async function launch() {
   app = await electron.launch({ executablePath, args: ['.'], cwd, timeout: 30_000, env: {
-    ...process.env, QG_DESKTOP_TERMINALS_TEST: '1', QG_DESKTOP_TERMINALS_TEST_HOME: home, QG_DESKTOP_EXTENSION_DIRS: '', QG_DESKTOP_TERMINAL_SENTINEL: 'not-for-the-program',
+    ...process.env, LANG: 'C', LC_ALL: 'C', QG_DESKTOP_TERMINAL_REPORT: diagnostics, QG_DESKTOP_TERMINALS_TEST: '1', QG_DESKTOP_TERMINALS_TEST_HOME: home, QG_DESKTOP_EXTENSION_DIRS: '', QG_DESKTOP_TERMINAL_SENTINEL: 'not-for-the-program',
     QG_DESKTOP_PROFILE_DIR: profile, QG_DESKTOP_USER_DATA_DIR: userData, QG_DESKTOP_LOG_DIR: join(directory, 'logs'),
     HOME: home, XDG_CONFIG_HOME: home,
     ...(windows ? { USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home } : {})
@@ -104,10 +110,10 @@ async function contestRate(rows, keys) {
   await keys.pressSequentially('pace');
   await keys.press('Enter');
   await expect(rows).toContainText('QG paced complete', { timeout: 35_000 });
-  await expect(rows).toContainText('QG paced 3000');
+  await expect(rows).toContainText('QG paced 4500');
   const progress = await readFile(join(home, 'qg-terminal-paced-progress'), 'utf8');
   const writes = progress.trimEnd().split('\n').map(line => line.split(' ').map(Number));
-  expect(writes).toHaveLength(3000);
+  expect(writes).toHaveLength(4500);
   expect(writes.every(([line, at], index) => line === index + 1 && Number.isSafeInteger(at))).toBe(true);
   const duration = writes.at(-1)[1] - writes[0][1];
   expect(duration).toBeGreaterThanOrEqual(29_900);
@@ -117,14 +123,14 @@ async function contestRate(rows, keys) {
   // frames must draw current lines when it paints. Sample while the writer
   // is still active so a final drain cannot conceal a backlog.
   const draws = await rows.page().evaluate(() => window.qgPacedDraws);
-  const first = draws.find(({ at }) => at >= writes[99][1] && at < writes[299][1]);
-  const last = draws.findLast(({ at }) => at >= writes[2799][1] && at < writes[2999][1]);
+  const first = draws.find(({ at }) => at >= writes[149][1] && at < writes[449][1]);
+  const last = draws.findLast(({ at }) => at >= writes[4199][1] && at < writes[4499][1]);
   expect(first, 'a draw during the first three seconds').toBeDefined();
   expect(last, 'a draw in the last two seconds while the writer is active').toBeDefined();
   const writtenAt = at => writes.findLast(([ , time]) => time <= at)[0];
   const startLag = writtenAt(first.at) - first.drawn;
   const endLag = writtenAt(last.at) - last.drawn;
-  console.log(`Terminal contest rate: 3,000 lines in ${duration} ms, early lag ${startLag} lines, end lag ${endLag} lines, line 3000 drawn.`);
+  console.log(`Terminal contest rate: 4,500 lines in ${duration} ms, early lag ${startLag} lines, end lag ${endLag} lines, line 4500 drawn.`);
   expect(startLag).toBeLessThanOrEqual(10);
   expect(endLag).toBeLessThanOrEqual(10);
   expect(endLag - startLag).toBeLessThanOrEqual(5);
@@ -139,7 +145,7 @@ try {
   for (const entry of ['data', 'drizzle', 'package.json']) await cp(entry, join(cwd, entry), { recursive: true });
   await mkdir(join(cwd, fixtures), { recursive: true });
   const fixture = spawnSync(await rustcPath(), ['--edition=2024',
-    'packages/terminals-core/examples/qg-terminal-fixture.rs', '-o', fixturePath], { stdio: 'inherit' });
+    'packages/terminals-core/examples/qg-terminal-fixture.rs', '-o', fixturePath], { stdio: 'inherit', env: { ...process.env, QG_FIXTURE_STDERR: stderrFile, QG_FIXTURE_HOME: home } });
   if (fixture.status !== 0) throw new Error('The test terminal program did not build.');
   await cp(join('vendor', 'programs', platform), join(cwd, 'vendor', 'programs', platform), { recursive: true });
   await symlink(resolve('node_modules'), join(cwd, 'node_modules'), windows ? 'junction' : 'dir');
@@ -293,8 +299,27 @@ try {
   await restored.getByRole('dialog', { name: 'Close this terminal?' }).getByRole('button', { name: 'Close terminal' }).click();
   await expect(closeFixture).toHaveCount(2);
   await expect(add).toBeEnabled();
-  console.log('Terminal panel: layout, keyboard, bounds, display refusals, fixture and bundled QG DX Cluster verified.');
+  await app.close();
+  app = undefined;
+  const trace = (await readFile(traceFile, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+  for (const type of ['start', 'started', 'output', 'ack', 'exit']) expect(trace.some(event => event.type === type)).toBe(true);
+  const firstStart = trace.find(event => event.type === 'start');
+  const raw = await readFile(join(diagnostics, `${firstStart.id}-${firstStart.run}.hex`), 'utf8');
+  const totalBytes = trace.filter(event => event.type === 'output' && event.id === firstStart.id && event.run === firstStart.run)
+    .reduce((sum, event) => sum + event.length, 0);
+  expect(raw).toMatch(/^(?:[0-9a-f]{2})+$/);
+  expect(raw.length).toBe(Math.min(4096, totalBytes) * 2);
+  expect(await readFile(stderrFile, 'utf8')).toContain('QG fixture started');
+} catch (error) {
+  // A failure before the fixture started has no PTY bytes. Keep that explicit.
+  if (!(await readdir(diagnostics)).some(file => file.endsWith('.hex'))) {
+    await writeFile(join(diagnostics, 'no-fixture-output.hex'), '');
+  }
+  console.error(`Terminal fixture diagnostics: ${diagnostics}`);
+  throw error;
 } finally {
   await app?.close().catch(() => undefined);
   await rm(directory, { recursive: true, force: true });
 }
+await rm(diagnostics, { recursive: true });
+console.log('Terminal panel: layout, keyboard, bounds, display refusals, fixture and bundled QG DX Cluster verified.');
