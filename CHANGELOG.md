@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-11-28
+
+### Fixed
+
+- Desktop on Windows no longer ends another program when it starts (#228)
+
 ## [0.8.1] - 2026-11-27
 
 ### Fixed
