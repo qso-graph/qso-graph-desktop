@@ -61,15 +61,20 @@
       // One chunk per terminal can cross the broker before the screen has
       // consumed it. Hidden screens still consume at a bounded pace.
       const ack = () => {
+        clearTimeout(fallback);
+        if (frame !== undefined) cancelAnimationFrame(frame);
         if (!mounted || painting.get(id) !== output) return;
         painting.delete(id);
         lastPainted.set(id, { run: output.run, seq: output.seq });
         void bridge.request({ type: 'ack', id, run: output.run, seq: output.seq }).catch(() => undefined);
         redraw(id);
       };
-      if (open && tab === 'terminals' && visible.includes(id) && document.visibilityState === 'visible') {
-        requestAnimationFrame(ack);
-      } else setTimeout(ack, view?.limits.drawIntervalMs ?? 16);
+      // An unmapped Linux window can report itself visible while Chromium
+      // delivers animation frames only once a second. xterm has consumed
+      // this piece, so a delayed frame must not hold up the PTY.
+      const fallback = setTimeout(ack, view?.limits.drawIntervalMs ?? 16);
+      const frame = open && tab === 'terminals' && visible.includes(id) && document.visibilityState === 'visible'
+        ? requestAnimationFrame(ack) : undefined;
     });
   }
 

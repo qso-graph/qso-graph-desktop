@@ -5,11 +5,11 @@
 use napi_derive::napi;
 mod platform;
 
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -65,15 +65,85 @@ pub struct TerminalExit {
     pub signal: Option<String>,
 }
 
+#[derive(Default)]
+struct OutputPiece {
+    bytes: Vec<u8>,
+    eof: bool,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct TerminalOutput {
+    piece: Mutex<OutputPiece>,
+    space: Condvar,
+}
+
+impl TerminalOutput {
+    fn fill(&self, mut reader: impl Read, limit: usize) {
+        let mut buf = vec![0; limit];
+        loop {
+            // PTY reads can return as little as one line. Accumulate up to
+            // one IPC piece so each short read does not have to wait for a
+            // separate renderer acknowledgement.
+            let piece = self.piece.lock().unwrap();
+            let piece = self
+                .space
+                .wait_while(piece, |piece| !piece.closed && piece.bytes.len() == limit)
+                .unwrap();
+            if piece.closed {
+                return;
+            }
+            let spare = limit - piece.bytes.len();
+            drop(piece);
+            match reader.read(&mut buf[..spare]) {
+                Ok(0) => break,
+                Ok(len) => {
+                    let mut piece = self.piece.lock().unwrap();
+                    if piece.closed {
+                        return;
+                    }
+                    piece.bytes.extend_from_slice(&buf[..len]);
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        self.piece.lock().unwrap().eof = true;
+    }
+
+    fn read(&self) -> Option<Vec<u8>> {
+        let mut piece = self.piece.lock().unwrap();
+        if piece.bytes.is_empty() {
+            return None;
+        }
+        let bytes = std::mem::take(&mut piece.bytes);
+        self.space.notify_one();
+        Some(bytes)
+    }
+
+    fn drained(&self) -> bool {
+        let piece = self.piece.lock().unwrap();
+        piece.eof && piece.bytes.is_empty()
+    }
+
+    fn close(&self) {
+        let mut piece = self.piece.lock().unwrap();
+        *piece = OutputPiece {
+            closed: true,
+            ..OutputPiece::default()
+        };
+        self.space.notify_one();
+    }
+}
+
 #[cfg_attr(feature = "addon", napi)]
 pub struct TerminalProcess {
-    output: Receiver<Vec<u8>>,
+    output: Arc<TerminalOutput>,
     input: SyncSender<Vec<u8>>,
     process: platform::Process,
     stopping: Arc<AtomicBool>,
     deadline: Option<Instant>,
     forced: bool,
-    drained: bool,
 }
 
 impl TerminalProcess {
@@ -98,7 +168,7 @@ impl TerminalProcess {
                 "Invalid terminal configuration",
             ));
         }
-        let (process, mut reader, mut writer) = platform::Process::open(
+        let (process, reader, mut writer) = platform::Process::open(
             binary,
             args,
             home,
@@ -107,37 +177,22 @@ impl TerminalProcess {
             rows,
         )
         .map_err(io::Error::other)?;
-        // One piece ready for the utility process and one in the reader,
-        // then the PTY itself applies backpressure to the child.
-        let (send, output) = mpsc::sync_channel(1);
+        // One piece accumulates while the utility process waits for the
+        // renderer. A full piece leaves further output in the PTY.
+        let output = Arc::new(TerminalOutput::default());
         let (input, receive) = mpsc::sync_channel::<Vec<u8>>(4);
         let stopping = Arc::new(AtomicBool::new(false));
         let terminal = Self {
-            output,
+            output: Arc::clone(&output),
             input,
             process,
             stopping: Arc::clone(&stopping),
             deadline: None,
             forced: false,
-            drained: false,
         };
         thread::Builder::new()
             .name("terminal-output".into())
-            .spawn(move || {
-                let mut buf = vec![0; piece as usize];
-                loop {
-                    match reader.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(len) => {
-                            if send.send(buf[..len].to_vec()).is_err() {
-                                break;
-                            }
-                        }
-                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                        Err(_) => break,
-                    }
-                }
-            })?;
+            .spawn(move || output.fill(reader, piece as usize))?;
         thread::Builder::new()
             .name("terminal-input".into())
             .spawn(move || {
@@ -189,21 +244,11 @@ impl TerminalProcess {
         }
         Ok(None)
     }
-
-    fn read(&mut self) -> Option<Vec<u8>> {
-        match self.output.try_recv() {
-            Ok(piece) => Some(piece),
-            Err(TryRecvError::Disconnected) => {
-                self.drained = true;
-                None
-            }
-            Err(TryRecvError::Empty) => None,
-        }
-    }
 }
 
 impl Drop for TerminalProcess {
     fn drop(&mut self) {
+        self.output.close();
         if matches!(self.process.exit(), Ok(None)) && self.process.kill().is_ok() {
             self.process.wait();
         }
@@ -249,19 +294,19 @@ impl TerminalProcess {
     }
 
     #[napi]
-    pub fn read_piece(&mut self) -> Option<napi::bindgen_prelude::Buffer> {
-        self.read().map(Into::into)
+    pub fn read_piece(&self) -> Option<napi::bindgen_prelude::Buffer> {
+        self.output.read().map(Into::into)
     }
 
     #[napi]
     pub fn drained(&self) -> bool {
-        self.drained
+        self.output.drained()
     }
 
     #[napi]
     pub fn dispose(&mut self) {
         // Release blocked writer and reader even if the renderer has gone.
-        self.output = mpsc::sync_channel(0).1;
+        self.output.close();
         self.input = mpsc::sync_channel(0).0;
         self.process.finish();
     }
@@ -315,16 +360,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn short_native_reads_share_one_piece_and_eof_keeps_the_tail() {
+        let output = TerminalOutput::default();
+        let reader = (&b"one"[..]).chain(&b"two"[..]).chain(&b"three"[..]);
+        output.fill(reader, 16);
+        assert!(!output.drained());
+        assert_eq!(output.read().as_deref(), Some(&b"onetwothree"[..]));
+        assert!(output.drained());
+        assert_eq!(output.read(), None);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn actual_pty_child_keeps_only_the_allowlist() {
         let source = test_environment(std::env::temp_dir().to_string_lossy().into_owned());
-        let mut child =
+        let child =
             TerminalProcess::open(Path::new("/usr/bin/env"), &[], &source, 80, 24, 128).unwrap();
         let until = Instant::now() + Duration::from_secs(5);
         let mut data = Vec::new();
-        while !child.drained {
-            if let Some(piece) = child.read() {
+        while !child.output.drained() {
+            if let Some(piece) = child.output.read() {
                 assert!(piece.len() <= 128);
                 data.extend_from_slice(&piece);
             }
@@ -351,7 +407,7 @@ mod tests {
         let until = Instant::now() + Duration::from_secs(5);
         let mut total = 0;
         while total <= 256 * 1024 {
-            if let Some(piece) = child.read() {
+            if let Some(piece) = child.output.read() {
                 assert!(!piece.is_empty() && piece.len() <= 1024);
                 total += piece.len();
             } else {
@@ -376,7 +432,7 @@ mod tests {
         let mut child =
             TerminalProcess::open(Path::new("/bin/sh"), &args, &source, 80, 24, 128).unwrap();
         let until = Instant::now() + Duration::from_secs(5);
-        while child.read().is_none() {
+        while child.output.read().is_none() {
             assert!(Instant::now() < until, "The fixture never became ready");
             thread::sleep(Duration::from_millis(5));
         }

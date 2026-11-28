@@ -1,6 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![deny(unsafe_code)]
 use std::io::{self, BufRead, Write};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+fn pace(out: &mut impl Write) -> io::Result<()> {
+    // Progress is a separate observation of successful PTY writes. The
+    // fixture runs in the suite's temporary home and makes no connections.
+    let mut progress = std::fs::File::create("qg-terminal-paced-progress")?;
+    let start = Instant::now();
+    for row in 1..=3000 {
+        let due = start + Duration::from_millis(row * 10);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        writeln!(out, "QG paced {row:04} -------------------------------")?;
+        out.flush()?;
+        let written = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?;
+        writeln!(progress, "{row:04} {}", written.as_millis())?;
+    }
+    writeln!(out, "QG paced complete")?;
+    out.flush()
+}
 
 fn main() -> io::Result<()> {
     let mut out = io::stdout().lock();
@@ -30,6 +50,7 @@ fn main() -> io::Result<()> {
                 writeln!(out, "QG flood complete")?;
                 out.flush()?;
             }
+            "pace" => pace(&mut out)?,
             "exit" => return Ok(()),
             _ => {}
         }

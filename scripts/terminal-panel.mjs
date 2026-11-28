@@ -16,6 +16,8 @@ const expect = testExpect.configure({ timeout: 10_000 });
 
 const executablePath = createRequire(import.meta.url)('electron');
 const windows = process.platform === 'win32';
+const linux = process.platform === 'linux';
+const { scrollback } = JSON.parse(await readFile('data/program-limits.json', 'utf8'));
 const binary = windows ? 'qg-terminal-fixture.exe' : 'qg-terminal-fixture';
 const platform = `${process.platform === 'darwin' ? 'mac' : windows ? 'win' : 'linux'}-${process.arch}`;
 const directory = await mkdtemp(join(tmpdir(), 'qg-terminal-panel-'));
@@ -23,6 +25,7 @@ const cwd = join(directory, 'app');
 const home = join(directory, 'home');
 const profile = join(directory, 'profile');
 const userData = join(directory, 'chromium');
+const saved = join(userData, 'settings.json');
 const fixtures = join('packages', 'terminals-core', 'target', 'release', 'examples');
 const fixturePath = join(cwd, fixtures, binary);
 const table = systemProcessTable();
@@ -49,6 +52,84 @@ async function launch() {
   return page;
 }
 
+async function appearanceSwitch(page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  return page.getByRole('region', { name: 'Appearance' }).getByRole('switch', { name: 'Screen reader support' });
+}
+
+async function flood(screen, keys, rows) {
+  const mode = await screen.locator('.xterm-accessibility').count() ? 'on' : 'off';
+  await keys.focus();
+  await keys.pressSequentially('flood');
+  await rows.evaluate(node => {
+    delete node.dataset.qgFloodMs;
+    const start = performance.now();
+    const paint = new MutationObserver(() => {
+      if (!node.textContent.includes('QG flood complete')) return;
+      node.dataset.qgFloodMs = String(Math.round(performance.now() - start));
+      paint.disconnect();
+    });
+    paint.observe(node, { childList: true, characterData: true, subtree: true });
+  });
+  await keys.press('Enter');
+  try {
+    await expect(rows).toContainText('QG flood complete', { timeout: 30_000 });
+  } finally {
+    const ms = await rows.getAttribute('data-qg-flood-ms');
+    console.log(`Terminal flood (screen reader ${mode}): ${ms === null ? 'completion not drawn within 30,000 ms' : `${ms} ms to draw`}.`);
+  }
+}
+
+async function expectBoundedScrollback(screen, rows) {
+  const viewportRows = await rows.locator(':scope > div').count();
+  expect(viewportRows).toBeGreaterThan(0);
+  // xterm reports the size of the actual buffer, including the viewport,
+  // through the accessibility tree. The flood fills the configured history.
+  await expect(screen.locator('.xterm-accessibility-tree [role="listitem"]').first())
+    .toHaveAttribute('aria-setsize', String(scrollback + viewportRows));
+}
+
+async function contestRate(rows, keys) {
+  await rows.evaluate(node => {
+    window.qgPacedDraws = [];
+    const paint = new MutationObserver(() => {
+      const drawn = Number([...node.textContent.matchAll(/QG paced (\d{4}) -{31}/g)].at(-1)?.[1]);
+      if (drawn && drawn !== window.qgPacedDraws.at(-1)?.drawn) window.qgPacedDraws.push({ drawn, at: Date.now() });
+      if (node.textContent.includes('QG paced complete')) paint.disconnect();
+    });
+    paint.observe(node, { childList: true, characterData: true, subtree: true });
+  });
+  await keys.focus();
+  await keys.pressSequentially('pace');
+  await keys.press('Enter');
+  await expect(rows).toContainText('QG paced complete', { timeout: 35_000 });
+  await expect(rows).toContainText('QG paced 3000');
+  const progress = await readFile(join(home, 'qg-terminal-paced-progress'), 'utf8');
+  const writes = progress.trimEnd().split('\n').map(line => line.split(' ').map(Number));
+  expect(writes).toHaveLength(3000);
+  expect(writes.every(([line, at], index) => line === index + 1 && Number.isSafeInteger(at))).toBe(true);
+  const duration = writes.at(-1)[1] - writes[0][1];
+  expect(duration).toBeGreaterThanOrEqual(29_900);
+  expect(duration).toBeLessThanOrEqual(31_000);
+
+  // Compare at actual DOM paints. Even a window with infrequent compositor
+  // frames must draw current lines when it paints. Sample while the writer
+  // is still active so a final drain cannot conceal a backlog.
+  const draws = await rows.page().evaluate(() => window.qgPacedDraws);
+  const first = draws.find(({ at }) => at >= writes[99][1] && at < writes[299][1]);
+  const last = draws.findLast(({ at }) => at >= writes[2799][1] && at < writes[2999][1]);
+  expect(first, 'a draw during the first three seconds').toBeDefined();
+  expect(last, 'a draw in the last two seconds while the writer is active').toBeDefined();
+  const writtenAt = at => writes.findLast(([ , time]) => time <= at)[0];
+  const startLag = writtenAt(first.at) - first.drawn;
+  const endLag = writtenAt(last.at) - last.drawn;
+  console.log(`Terminal contest rate: 3,000 lines in ${duration} ms, early lag ${startLag} lines, end lag ${endLag} lines, line 3000 drawn.`);
+  expect(startLag).toBeLessThanOrEqual(10);
+  expect(endLag).toBeLessThanOrEqual(10);
+  expect(endLag - startLag).toBeLessThanOrEqual(5);
+}
+
 try {
   await mkdir(cwd, { recursive: true });
   await mkdir(home, { recursive: true });
@@ -64,6 +145,14 @@ try {
   await symlink(resolve('node_modules'), join(cwd, 'node_modules'), windows ? 'junction' : 'dir');
 
   const page = await launch();
+  const screenReader = await appearanceSwitch(page);
+  if (linux) {
+    await expect(screenReader).toBeVisible();
+    await expect(screenReader).not.toBeChecked();
+  } else {
+    await expect(screenReader).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: 'Home', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Desktop panel' });
   const controller = panel.getByRole('complementary', { name: 'Terminal controller' });
   const shortcut = process.platform === 'darwin' ? 'Meta+j' : 'Control+j';
@@ -123,10 +212,26 @@ try {
   await page.keyboard.press(shortcut);
   await expect(rows).toContainText('QG fixture ready');
   const keys = screen.locator('textarea.xterm-helper-textarea');
-  await keys.focus();
-  await keys.pressSequentially('flood');
-  await keys.press('Enter');
-  await expect(rows).toContainText('QG flood complete', { timeout: 30_000 });
+  if (linux) {
+    await expect(screen.locator('.xterm-accessibility')).toHaveCount(0);
+    await contestRate(rows, keys);
+  }
+  await flood(screen, keys, rows);
+  if (linux) {
+    await (await appearanceSwitch(page)).check();
+    await expect.poll(async () => JSON.parse(await readFile(saved, 'utf8')).screenReaderSupport).toBe(true);
+    await expect(screen.locator('.xterm-accessibility')).toHaveCount(1);
+    await expectBoundedScrollback(screen, rows);
+    await keys.pressSequentially('exit');
+    await keys.press('Enter');
+    await expect(controller).toContainText('Exited with status 0.');
+    await controller.getByRole('button', { name: 'Start again: Terminal test program' }).click();
+    await expect(rows).toContainText('QG fixture ready');
+    await flood(screen, keys, rows);
+    await expectBoundedScrollback(screen, rows);
+  } else if (await screen.locator('.xterm-accessibility').count()) {
+    await expectBoundedScrollback(screen, rows);
+  }
   await keys.pressSequentially('exit');
   await keys.press('Enter');
   await expect(controller).toContainText('Exited with status 0.');
@@ -166,12 +271,12 @@ try {
   await expect.poll(async () => Boolean(await fixtureIdentity())).toBe(true);
   const last = await fixtureIdentity();
   await panel.getByRole('tab', { name: 'Ports' }).click();
-  const saved = join(userData, 'settings.json');
   await expect.poll(async () => JSON.parse(await readFile(saved, 'utf8')).panel.layout.tab).toBe('ports');
   await app.close();
   await expect.poll(() => exists(last)).toBe(false);
 
   const restored = await launch();
+  if (linux) await expect(await appearanceSwitch(restored)).toBeChecked();
   await restored.getByRole('button', { name: 'Show panel', exact: true }).click();
   await expect(restored.getByRole('tab', { name: 'Ports' })).toHaveAttribute('aria-selected', 'true');
   await expect(restored.getByRole('slider', { name: 'Panel height' })).toHaveAttribute('aria-valuenow', layoutHeight);

@@ -11,12 +11,13 @@ import {
   type PanelSettings, type TerminalEntry, type TerminalEvent, type TerminalReply, type TerminalView, type ToTerminals
 } from '../terminals/terminal-contract.js';
 import { recordUtilityProcess } from './process-run.js';
-import { sameProcess, type ProcessIdentity, type ProcessTable } from './process-platform.js';
+import { sameProcess, startedNoEarlier, type ProcessIdentity, type ProcessTable } from './process-platform.js';
 
 interface Options {
   appDirectory: string;
   resourcesDirectory: string;
   saved: PanelSettings;
+  screenReaderSupport: boolean;
   save(settings: PanelSettings): boolean;
   table: ProcessTable;
   captureProgram(pid: number, parent: number): ProcessIdentity | undefined;
@@ -27,7 +28,7 @@ const FIXTURE: ProgramInfo = {
   connects: 'This test program makes no connections.', screenReader: 'Screen readers read the test output as it appears.'
 };
 
-export function startTerminalsBroker(options: Options): () => Promise<void> {
+export function startTerminalsBroker(options: Options) {
   const log = createLogger('terminals-broker');
   const fromData = (file: string): unknown => JSON.parse(readFileSync(join(options.appDirectory, 'data', file), 'utf8'));
   const { id, name, version, connects, screenReader } = parseProgramRegister(fromData('programs.json'));
@@ -51,11 +52,11 @@ export function startTerminalsBroker(options: Options): () => Promise<void> {
   let failures = 0;
   let revision = 0;
   let generation = 0;
+  let screenReaderSupport = options.screenReaderSupport;
 
   function view(): TerminalView {
-    // On Linux Electron has no screen-reader detection API. Keep support on
-    // there so the terminal always exposes readable text to assistive tools.
-    const screenReader = process.platform === 'linux' || app.getAccessibilitySupportFeatures().includes('screenReader');
+    const screenReader = process.platform === 'linux' ? screenReaderSupport
+      : app.getAccessibilitySupportFeatures().includes('screenReader');
     return { revision, layout, programs, entries: [...entries.values()], limits: policy, screenReader };
   }
   const say = (event: TerminalEvent) => {
@@ -107,8 +108,13 @@ export function startTerminalsBroker(options: Options): () => Promise<void> {
         case 'started': {
           if (child.pid !== undefined) {
             try {
-              const identity = options.captureProgram(data.pid, child.pid)
-                ?? options.table.read().find(row => row.pid === data.pid && row.ppid === child.pid);
+              let identity = options.captureProgram(data.pid, child.pid);
+              if (!identity) {
+                const rows = options.table.read();
+                const parent = rows.find(row => row.pid === child.pid);
+                if (parent) identity = rows.find(row => row.pid === data.pid && row.ppid === parent.pid
+                  && startedNoEarlier(row, parent));
+              }
               if (identity) identities.set(data.id, identity);
             } catch { log.warn({}, 'the terminal process identity could not be recorded'); }
           }
@@ -219,7 +225,12 @@ export function startTerminalsBroker(options: Options): () => Promise<void> {
   });
 
   app.on('accessibility-support-changed', publish);
-  return async () => {
+  function setScreenReaderSupport(enabled: boolean): void {
+    if (process.platform !== 'linux' || enabled === screenReaderSupport) return;
+    screenReaderSupport = enabled;
+    publish();
+  }
+  async function stop(): Promise<void> {
     closing = true;
     clearTimeout(restart);
     app.off('accessibility-support-changed', publish);
@@ -235,5 +246,6 @@ export function startTerminalsBroker(options: Options): () => Promise<void> {
       });
       send({ type: 'shutdown' });
     });
-  };
+  }
+  return { setScreenReaderSupport, stop };
 }
