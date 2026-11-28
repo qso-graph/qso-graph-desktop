@@ -13,6 +13,27 @@ export interface ProcessTable {
   end(identity: ProcessIdentity): void;
 }
 export const sameProcess = (a: ProcessIdentity, b: ProcessIdentity) => a.pid === b.pid && a.start === b.start;
+// When a process started, as a number comparable with another start read the
+// same way on the same computer, or undefined when the two cannot be compared
+// (#222). Linux ticks count from a boot, so starts from different boots are not
+// compared.
+function startOf(start: string): { clock: string; at: bigint } | undefined {
+  const mac = /^mac:(\d+):(\d+)$/.exec(start);
+  if (mac) return { clock: 'mac', at: BigInt(mac[1]) * 1_000_000n + BigInt(mac[2]) };
+  const linux = /^linux:([^:]+):(\d+)$/.exec(start);
+  if (linux) return { clock: `linux:${linux[1]}`, at: BigInt(linux[2]) };
+  const win = /^win:(\d+)$/.exec(start);
+  if (win) return { clock: 'win', at: BigInt(win[1]) };
+  return undefined;
+}
+// A child cannot have started before its parent. Windows keeps a process's
+// parent id after the parent exits, and gives that id to new processes, so a
+// process older than one of ours can name it as its parent; only a start no
+// earlier than the parent's proves the parent is that process (#222).
+export function startedNoEarlier(child: ProcessIdentity, parent: ProcessIdentity): boolean {
+  const a = startOf(child.start), b = startOf(parent.start);
+  return a !== undefined && b !== undefined && a.clock === b.clock && a.at >= b.at;
+}
 
 // proc_bsdinfo, sys/proc_info.h in Apple's SDK: pid/ppid at 12/16,
 // pbi_start_tvsec/pbi_start_tvusec at 120/128. All supported Macs are LE64.
