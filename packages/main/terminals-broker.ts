@@ -67,6 +67,7 @@ export function startTerminalsBroker(options: Options) {
   function trace(message: ToTerminals | FromTerminals | { type: 'worker-exit'; id: string; run: number; code: number }): void {
     if (!report || !('id' in message) || entries.get(message.id)?.program !== FIXTURE.id) return;
     const record = { at: Date.now(), type: message.type, id: message.id, run: message.run,
+      ...((message.type === 'start' || message.type === 'resize') && { cols: message.cols, rows: message.rows }),
       ...('seq' in message && { seq: message.seq }),
       ...('bytes' in message && { length: message.bytes.byteLength }),
       ...(message.type === 'exit' && { code: message.exit.code }),

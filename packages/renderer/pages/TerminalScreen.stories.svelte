@@ -8,7 +8,7 @@
 
 {#snippet sample(theme)}
   <div style="display:flex;height:180px">
-    <TerminalScreen name="Sample spots" scrollback={5000} screenReader={true} running={false} visible={true}
+    <TerminalScreen id="sample" run={0} name="Sample spots" scrollback={5000} screenReader={true} running={false} visible={true}
       {theme} onReady={screen => screen?.write(new TextEncoder().encode('Sample from Q9XYZ\r\n14.074 MHz  FT8'), () => {})}
       onInput={() => {}} onSize={() => {}} />
   </div>

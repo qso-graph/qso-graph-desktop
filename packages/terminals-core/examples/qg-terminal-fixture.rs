@@ -83,11 +83,61 @@ fn report_environment(out: &mut impl Write) -> io::Result<()> {
     writeln!(out)
 }
 
+#[cfg(windows)]
+fn console_size() -> io::Result<String> {
+    let size = crossterm_winapi::ScreenBuffer::current()?
+        .info()?
+        .terminal_size();
+    // The Windows console rectangle includes both endpoints.
+    Ok(format!("{}x{}", size.width + 1, size.height + 1))
+}
+
+#[cfg(windows)]
+fn check_keys(out: &mut impl Write) -> io::Result<()> {
+    use crossterm_winapi::{Console, Handle, HandleType, InputRecord};
+    let input = Console::from(Handle::new(HandleType::CurrentInputHandle)?);
+    writeln!(out, "QG keys ready {}", console_size()?)?;
+    out.flush()?;
+    // ReadConsoleInputW sees the same key records as the TUI. Ignore key-up
+    // and modifier-only events. VK_LEFT through VK_DOWN are 0x25..=0x28.
+    for expected in [
+        b'M' as u16,
+        b'W' as u16,
+        b'q' as u16,
+        0x25,
+        0x26,
+        0x27,
+        0x28,
+    ] {
+        loop {
+            let InputRecord::KeyEvent(key) = input.read_single_input_event()? else {
+                continue;
+            };
+            if !key.key_down || matches!(key.virtual_key_code, 0x10..=0x12) {
+                continue;
+            }
+            let matches = if matches!(expected, 0x25..=0x28) {
+                key.virtual_key_code == expected
+            } else {
+                key.u_char == expected
+            };
+            if !matches {
+                return Err(io::Error::other("Unexpected console key"));
+            }
+            break;
+        }
+    }
+    writeln!(out, "QG keys received")?;
+    out.flush()
+}
+
 fn run() -> io::Result<()> {
     let mut out = io::stdout().lock();
     if !std::env::args_os().skip(1).eq(["tui"]) {
         return Err(io::Error::other("Unexpected fixture arguments"));
     }
+    #[cfg(windows)]
+    std::fs::write("qg-terminal-start-size", console_size()?)?;
     writeln!(out, "arg tui")?;
     report_environment(&mut out)?;
     writeln!(
@@ -108,6 +158,13 @@ fn run() -> io::Result<()> {
                     writeln!(out, "QG flood {row:04} -------------------------------")?;
                 }
                 writeln!(out, "QG flood complete")?;
+                out.flush()?;
+            }
+            #[cfg(windows)]
+            "keys" => check_keys(&mut out)?,
+            #[cfg(windows)]
+            "size" => {
+                writeln!(out, "QG console size {}", console_size()?)?;
                 out.flush()?;
             }
             "pace" => pace(&mut out)?,

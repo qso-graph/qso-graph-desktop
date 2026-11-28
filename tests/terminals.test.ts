@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { Terminal } from '@xterm/xterm';
 import { describe, expect, it, vi } from 'vitest';
-import { refuseTerminalEscapes } from '../packages/renderer/terminal-display.js';
+import { refuseTerminalEscapes, terminalSizing } from '../packages/renderer/terminal-display.js';
 import { isProgramLimits, parseProgramRegister } from '../packages/terminals/program-register.js';
 import {
   DEFAULT_PANEL, isFromTerminals, isPanelSettings, isTerminalCommand, isTerminalEvent, isToTerminals
@@ -69,6 +69,56 @@ describe('terminal and settings boundaries', () => {
   });
 });
 
+describe('terminal geometry', () => {
+  it('waits for a measurable fit to start and sends every fitted grid to the current run', () => {
+    const screen = new Terminal();
+    const send = vi.fn();
+    let proposed: { cols: number; rows: number } | undefined;
+    let run = 0;
+    const sizing = terminalSizing(id, screen, () => proposed, () => run, send);
+    try {
+      sizing.start();
+      expect(send).not.toHaveBeenCalled();
+      proposed = { cols: 93, rows: 13 };
+      sizing.fit();
+      expect(send.mock.calls).toEqual([[{ type: 'start', id, ...proposed }]]);
+      expect([screen.cols, screen.rows]).toEqual([93, 13]);
+
+      proposed = { cols: 81, rows: 11 };
+      sizing.fit(); // the broker has yet to assign the run
+      run = 3;
+      sizing.report();
+      sizing.fit(); // unchanged grid still reaches the PTY
+      proposed = { cols: 680, rows: 425 };
+      sizing.fit();
+      expect(send.mock.calls.slice(1)).toEqual([
+        [{ type: 'resize', id, run, cols: 81, rows: 11 }],
+        [{ type: 'resize', id, run, cols: 81, rows: 11 }],
+        [{ type: 'resize', id, run, cols: 500, rows: 300 }]
+      ]);
+      expect([screen.cols, screen.rows]).toEqual([500, 300]);
+    } finally { screen.dispose(); }
+  });
+
+  it('reasserts the fitted grid when ConPTY announces a foreign size across two pieces', async () => {
+    const screen = new Terminal({ allowProposedApi: true });
+    const send = vi.fn();
+    const sizing = terminalSizing(id, screen, () => ({ cols: 91, rows: 14 }), () => 4, send);
+    const write = (bytes: string) => new Promise<void>(done => screen.write(bytes, done));
+    try {
+      sizing.fit();
+      send.mockClear();
+      refuseTerminalEscapes(screen, sizing.report);
+      await write('\x1b[?9001h\x1b[?1004h\x1b[18t\x1b[8;14;91t\x1b[8;120;');
+      expect(send).not.toHaveBeenCalled();
+      await write('240t');
+      expect(send.mock.calls).toEqual([[{ type: 'resize', id, run: 4, cols: 91, rows: 14 }]]);
+      expect([screen.cols, screen.rows]).toEqual([91, 14]);
+      expect(screen.modes.sendFocusMode).toBe(false);
+    } finally { screen.dispose(); }
+  });
+});
+
 describe('xterm display-only escape handling', () => {
   it('drops earlier rows after a flood reaches the configured scrollback limit', async () => {
     const limits = json('data/program-limits.json');
@@ -94,7 +144,7 @@ describe('xterm display-only escape handling', () => {
     for (const osc of [0, 2, 8, 52]) screen.parser.registerOscHandler(osc, fallback);
     screen.onTitleChange(title);
     screen.onData(data);
-    refuseTerminalEscapes(screen.parser);
+    refuseTerminalEscapes(screen);
     const write = (part: string) => new Promise<void>(done => screen.write(part, done));
     try {
       await write('\x1b]0;Bad title\x07\x1b]2;Bad title\x1b\\\x1b]8;;https://exam');

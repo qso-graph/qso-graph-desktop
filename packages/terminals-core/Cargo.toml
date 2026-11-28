@@ -22,3 +22,7 @@ pty-process = "=0.5.3"
 
 [build-dependencies]
 napi-build = "2"
+
+[target.'cfg(windows)'.dev-dependencies]
+# The fixture observes the child's console geometry and KEY_EVENT records.
+crossterm_winapi = "=0.9.1"

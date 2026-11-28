@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { rustcPath } from './cargo-path.mjs';
+import { cargoPath, rustcPath } from './cargo-path.mjs';
 import { assertNoVisibleWindow } from './no-visible-window.mjs';
 import { listProcesses } from './platform-process.mjs';
 import { readRunRecord } from '../dist/main/process-run.js';
@@ -57,6 +57,20 @@ async function launch() {
   await assertNoVisibleWindow(app, page, 'terminal-panel');
   return page;
 }
+
+function renderedGrid(rows) {
+  return rows.evaluate(node => {
+    // xterm's DOM renderer rounds its screen width to whole CSS pixels.
+    // Measure its monospace cell using the painted row's font.
+    const row = node.firstElementChild;
+    const style = getComputedStyle(row);
+    const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+    ctx.font = style.fontSize + ' ' + style.fontFamily;
+    return { cols: Math.round(parseFloat(style.width) / ctx.measureText('W').width), rows: node.childElementCount };
+  });
+}
+
+const gridText = ({ cols, rows }) => `${cols}x${rows}`;
 
 async function appearanceSwitch(page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -144,9 +158,15 @@ try {
     filter: source => resolve(source) !== resolve('dist/extensions') });
   for (const entry of ['data', 'drizzle', 'package.json']) await cp(entry, join(cwd, entry), { recursive: true });
   await mkdir(join(cwd, fixtures), { recursive: true });
-  const fixture = spawnSync(await rustcPath(), ['--edition=2024',
-    'packages/terminals-core/examples/qg-terminal-fixture.rs', '-o', fixturePath], { stdio: 'inherit', env: { ...process.env, QG_FIXTURE_STDERR: stderrFile, QG_FIXTURE_HOME: home } });
+  const fixtureEnv = { stdio: 'inherit', env: { ...process.env, QG_FIXTURE_STDERR: stderrFile, QG_FIXTURE_HOME: home } };
+  const fixture = windows
+    ? spawnSync(await cargoPath(), ['build', '--offline', '--locked', '--release', '--no-default-features',
+      '--manifest-path', 'packages/terminals-core/Cargo.toml', '--target-dir', join(directory, 'target'),
+      '--example', 'qg-terminal-fixture'], fixtureEnv)
+    : spawnSync(await rustcPath(), ['--edition=2024', 'packages/terminals-core/examples/qg-terminal-fixture.rs',
+      '-o', fixturePath], fixtureEnv);
   if (fixture.status !== 0) throw new Error('The test terminal program did not build.');
+  if (windows) await cp(join(directory, 'target', 'release', 'examples', binary), fixturePath);
   await cp(join('vendor', 'programs', platform), join(cwd, 'vendor', 'programs', platform), { recursive: true });
   await symlink(resolve('node_modules'), join(cwd, 'node_modules'), windows ? 'junction' : 'dir');
 
@@ -194,6 +214,14 @@ try {
   await panel.getByRole('button', { name: 'Start Terminal test program' }).click();
   const screen = panel.getByRole('group', { name: 'Terminal test program' });
   const rows = screen.locator('.xterm-rows');
+  if (windows) {
+    await expect.poll(async () => (await readFile(traceFile, 'utf8')).includes('"type":"start"')).toBe(true);
+    const start = JSON.parse((await readFile(traceFile, 'utf8')).split('\n')[0]);
+    expect(start.type).toBe('start');
+    const grid = await renderedGrid(rows);
+    expect({ cols: start.cols, rows: start.rows }).toEqual(grid);
+    await expect.poll(() => readFile(join(home, 'qg-terminal-start-size'), 'utf8').catch(() => '')).toBe(gridText(grid));
+  }
   await expect(rows).toContainText('QG fixture ready');
   await expect(rows).toContainText('arg tui');
   await expect(rows).toContainText('env TERM=xterm-256color');
@@ -212,12 +240,36 @@ try {
   await page.mouse.click(linkX, linkY);
   expect(await page.evaluate(() => window.qgTerminalSideEffects)).toEqual({ links: 0, copies: 0 });
 
+  const keys = screen.locator('textarea.xterm-helper-textarea');
+  if (windows) {
+    // Check the child's size after the hostile resize, before any user action
+    // changes panel geometry and could mask a missed correction.
+    await keys.focus();
+    await keys.pressSequentially('size');
+    await keys.press('Enter');
+    await expect(rows).toContainText('QG console size ' + gridText(await renderedGrid(rows)));
+  }
   await page.keyboard.press(shortcut);
   await expect(panel).toBeHidden();
   await expect(page.getByRole('main')).toBeFocused();
   await page.keyboard.press(shortcut);
   await expect(rows).toContainText('QG fixture ready');
-  const keys = screen.locator('textarea.xterm-helper-textarea');
+  if (windows) {
+    const initial = await renderedGrid(rows);
+    await panel.getByRole('button', { name: 'Maximize panel' }).click();
+    await expect.poll(async () => (await renderedGrid(rows)).rows).toBeGreaterThan(initial.rows);
+    const grid = await renderedGrid(rows);
+    await expect.poll(async () => (await readFile(traceFile, 'utf8')).trimEnd().split('\n')
+      .map(line => JSON.parse(line)).filter(event => event.type === 'resize').at(-1)).toMatchObject(grid);
+    await keys.focus();
+    await keys.pressSequentially('keys');
+    await keys.press('Enter');
+    await expect(rows).toContainText('QG keys ready ' + gridText(grid));
+    for (const key of ['Shift+KeyM', 'Shift+KeyW', 'q', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown']) await keys.press(key);
+    await expect(rows).toContainText('QG keys received');
+    await panel.getByRole('button', { name: 'Restore panel' }).click();
+    await expect.poll(() => renderedGrid(rows)).toEqual(initial);
+  }
   if (linux) {
     await expect(screen.locator('.xterm-accessibility')).toHaveCount(0);
     await contestRate(rows, keys);
@@ -302,7 +354,7 @@ try {
   await app.close();
   app = undefined;
   const trace = (await readFile(traceFile, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
-  for (const type of ['start', 'started', 'output', 'ack', 'exit']) expect(trace.some(event => event.type === type)).toBe(true);
+  for (const type of ['start', 'resize', 'started', 'output', 'ack', 'exit']) expect(trace.some(event => event.type === type)).toBe(true);
   const firstStart = trace.find(event => event.type === 'start');
   const raw = await readFile(join(diagnostics, `${firstStart.id}-${firstStart.run}.hex`), 'utf8');
   const totalBytes = trace.filter(event => event.type === 'output' && event.id === firstStart.id && event.run === firstStart.run)

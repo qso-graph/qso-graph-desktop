@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { Terminal } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
-  import { openTerminal, refuseTerminalEscapes, type TerminalScreenPort } from '../terminal-display.js';
+  import { openTerminal, refuseTerminalEscapes, terminalSizing, type TerminalScreenPort, type TerminalSizeCommand } from '../terminal-display.js';
 
   interface Props {
+    id: string;
+    run: number;
     name: string;
     visible: boolean;
     running: boolean;
@@ -14,62 +16,64 @@
     theme: 'light' | 'dark';
     onReady(screen: TerminalScreenPort | null): void;
     onInput(bytes: Uint8Array): void;
-    onSize(cols: number, rows: number): void;
+    onSize(command: TerminalSizeCommand): void;
   }
-  const { name, visible, running, screenReader, scrollback, theme, onReady, onInput, onSize }: Props = $props();
+  const { id, run, name, visible, running, screenReader, scrollback, theme, onReady, onInput, onSize }: Props = $props();
   let host: HTMLDivElement;
   let terminal = $state.raw<Terminal>();
-  let fit: FitAddon;
+  let sizing: ReturnType<typeof terminalSizing>;
   const encoder = new TextEncoder();
   const dark = { background: '#121820', foreground: '#edf2f8', cursor: '#edf2f8', selectionBackground: '#334966' };
   const light = { background: '#fafbfc', foreground: '#182334', cursor: '#182334', selectionBackground: '#d3e0ef' };
-
-  function resize(): void {
-    if (!terminal || !visible) return;
-    const size = fit.proposeDimensions();
-    if (!size) return;
-    terminal.resize(Math.min(500, size.cols), Math.min(300, size.rows));
-    terminal.refresh(0, terminal.rows - 1);
-  }
 
   onMount(() => {
     const screen = new Terminal({ scrollback, screenReaderMode: screenReader, disableStdin: !running,
       theme: theme === 'dark' ? dark : light, fontFamily: 'monospace', fontSize: 13, minimumContrastRatio: 4.5,
       linkHandler: null, windowOptions: {} });
-    fit = new FitAddon();
+    const fit = new FitAddon();
     screen.loadAddon(fit);
-    refuseTerminalEscapes(screen.parser);
+    sizing = terminalSizing(id, screen, () => visible && host.clientHeight && host.clientWidth
+      ? fit.proposeDimensions() : undefined, () => run, onSize);
+    // ConPTY can apply a program's window resize before forwarding it. Tell
+    // it the panel's own size once per output piece, even on a hidden tab.
+    let restoreSize = false;
+    refuseTerminalEscapes(screen, window.callsigns?.platform === 'win32' ? () => { restoreSize = true; } : undefined);
     const dispose = openTerminal(screen, host);
     terminal = screen;
     screen.onData(data => { if (running) onInput(encoder.encode(data)); });
-    screen.onResize(({ cols, rows }) => onSize(cols, rows));
-    const observer = new ResizeObserver(resize);
+    const observer = new ResizeObserver(sizing.fit);
     observer.observe(host);
-    resize();
+    sizing.fit();
     onReady({
       focus: () => screen.focus(), reset: () => screen.reset(),
-      write: (bytes, done) => screen.write(bytes, done),
-      size: () => ({ cols: screen.cols, rows: screen.rows })
+      start: sizing.start,
+      write: (bytes, done) => screen.write(bytes, () => {
+        if (restoreSize) { restoreSize = false; sizing.report(); }
+        done();
+      })
     });
     return () => { onReady(null); observer.disconnect(); dispose(); };
   });
 
+  // Fits can occur while the start reply is in flight. Publish the latest
+  // measured grid as soon as the broker assigns this run its generation.
+  $effect(() => { if (terminal && run) untrack(sizing.report); });
   $effect(() => { if (terminal) terminal.options.disableStdin = !running; });
   $effect(() => { if (terminal) terminal.options.screenReaderMode = screenReader; });
   $effect(() => {
     if (!terminal) return;
     terminal.options.theme = theme === 'dark' ? dark : light;
-    if (visible) {
-      resize();
-      terminal.refresh(0, terminal.rows - 1);
-    }
+    if (visible) untrack(sizing.fit);
   });
 </script>
 
 <div class="terminal-screen" role="group" aria-label={name} data-terminal={name} hidden={!visible}
-  style:--terminal-background={theme === 'dark' ? dark.background : light.background} bind:this={host}></div>
+  style:--terminal-background={theme === 'dark' ? dark.background : light.background}>
+  <div class="terminal-host" bind:this={host}></div>
+</div>
 
 <style>
   .terminal-screen { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; background: var(--terminal-background); padding: 6px; }
+  .terminal-host { width: 100%; height: 100%; }
   .terminal-screen[hidden] { display: none; }
 </style>

@@ -1,16 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { IParser, Terminal } from '@xterm/xterm';
+import type { Terminal } from '@xterm/xterm';
+import type { TerminalCommand } from '../terminals/terminal-contract.js';
 
-export function refuseTerminalEscapes(parser: IParser): void {
+type Size = { cols: number; rows: number };
+export type TerminalSizeCommand = Extract<TerminalCommand, { type: 'start' | 'resize' }>;
+
+export function terminalSizing(id: string, screen: Pick<Terminal, 'cols' | 'rows' | 'resize' | 'refresh'>,
+  propose: () => Size | undefined, run: () => number, send: (command: TerminalSizeCommand) => void) {
+  let startRequested = false;
+  let fitted = false;
+  function report(): void {
+    const generation = run();
+    if (fitted && generation) send({ type: 'resize', id, run: generation, cols: screen.cols, rows: screen.rows });
+  }
+  function fit(): void {
+    const size = propose();
+    if (!size || !Number.isInteger(size.cols) || !Number.isInteger(size.rows) || size.cols < 2 || size.rows < 1) return;
+    screen.resize(Math.min(500, size.cols), Math.min(300, size.rows));
+    screen.refresh(0, screen.rows - 1);
+    fitted = true;
+    if (startRequested) {
+      startRequested = false;
+      send({ type: 'start', id, cols: screen.cols, rows: screen.rows });
+    } else report();
+  }
+  return { fit, report, start() { startRequested = true; fit(); } };
+}
+
+export function refuseTerminalEscapes(screen: Terminal, onWindowResize?: () => void): void {
+  const parser = screen.parser;
   const refuse = () => true;
   // Title, links, clipboard, and palette commands (including color queries).
   // The parser handles BEL, ST and sequences split across IPC messages.
   for (const osc of [0, 1, 2, 4, 8, 10, 11, 12, 52, 104, 110, 111, 112]) parser.registerOscHandler(osc, refuse);
   for (const id of [
-    { final: 't' }, { final: 'c' }, { prefix: '>', final: 'c' },
+    { final: 'c' }, { prefix: '>', final: 'c' },
     { final: 'n' }, { prefix: '?', final: 'n' }, { intermediates: '$', final: 'p' },
     { prefix: '?', intermediates: '$', final: 'p' }
   ]) parser.registerCsiHandler(id, refuse);
+  parser.registerCsiHandler({ final: 't' }, values => {
+    if (values[0] === 8 && (values[1] !== screen.rows || values[2] !== screen.cols)) onWindowResize?.();
+    return true;
+  });
+  // xterm filters CSI 8 t before even a registered handler sees it. Route
+  // it to the consuming handler above only when the PTY needs correction.
+  if (onWindowResize) screen.options.windowOptions = { setWinSizeChars: true };
   parser.registerDcsHandler({ intermediates: '$', final: 'q' }, refuse);
   // Terminals send no reports about focus or pointer activity.
   parser.registerCsiHandler({ prefix: '?', final: 'h' }, values =>
@@ -70,5 +104,5 @@ export interface TerminalScreenPort {
   focus(): void;
   reset(): void;
   write(bytes: Uint8Array, done: () => void): void;
-  size(): { cols: number; rows: number };
+  start(): void;
 }

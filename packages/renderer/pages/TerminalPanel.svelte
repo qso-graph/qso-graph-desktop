@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { SvelteMap } from 'svelte/reactivity';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import ConfirmDialog from '../../ui/ConfirmDialog.svelte';
   import type { IntegrationsView } from '../../main/integrations-page-contract.js';
   import {
@@ -41,6 +41,7 @@
   let message = $state('');
   let drag: { y: number; height: number } | undefined;
   const screens = new SvelteMap<string, TerminalScreenPort>();
+  const startsAwaitingMount = new SvelteSet<string>();
   type Output = Extract<TerminalEvent, { type: 'output' }>;
   const waiting = new SvelteMap<string, Output>();
   const painting = new SvelteMap<string, Output>();
@@ -117,8 +118,13 @@
   }
 
   function screenReady(id: string, screen: TerminalScreenPort | null): void {
-    if (screen) { screens.set(id, screen); redraw(id); }
-    else { screens.delete(id); waiting.delete(id); painting.delete(id); lastPainted.delete(id); }
+    if (screen) {
+      screens.set(id, screen);
+      if (startsAwaitingMount.delete(id)) screen.start();
+      redraw(id);
+    } else {
+      startsAwaitingMount.delete(id); screens.delete(id); waiting.delete(id); painting.delete(id); lastPainted.delete(id);
+    }
   }
 
   const control = (command: TerminalCommand) => { void bridge.request(command).catch(() => undefined); };
@@ -127,8 +133,8 @@
     message = '';
     await tick();
     const screen = screens.get(id);
-    const size = screen?.size() ?? { cols: 80, rows: 24 };
-    if (await request({ type: 'start', id, ...size })) screen?.focus();
+    if (screen) screen.start();
+    else if (mounted && entries.some(entry => entry.id === id)) startsAwaitingMount.add(id);
   }
 
   async function create(program: TerminalEntry['program']): Promise<void> {
@@ -265,11 +271,15 @@
     <div class="screens">
       {#each entries as entry (entry.id)}
         {#if view}
-          <TerminalScreen name={entry.name} visible={open && tab === 'terminals' && visible.includes(entry.id)}
+          <TerminalScreen id={entry.id} name={entry.name} visible={open && tab === 'terminals' && visible.includes(entry.id)}
+            run={entry.state === 'starting' || entry.state === 'running' ? entry.run : 0}
             running={entry.state === 'running'} screenReader={view.screenReader} scrollback={view.limits.scrollback}
             {theme} onReady={screen => screenReady(entry.id, screen)}
             onInput={bytes => { if (view && bytes.byteLength <= view.limits.pieceBytes) control({ type: 'input', id: entry.id, run: entry.run, bytes }); }}
-            onSize={(cols, rows) => { if (entry.run) control({ type: 'resize', id: entry.id, run: entry.run, cols, rows }); }} />
+            onSize={command => {
+              if (command.type === 'start') void request(command).then(reply => { if (reply) screens.get(entry.id)?.focus(); });
+              else control(command);
+            }} />
         {/if}
       {:else}
         <div class="empty">

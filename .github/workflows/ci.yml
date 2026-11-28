@@ -417,6 +417,9 @@ jobs:
           # A window manager too: without one nothing minimises or raises a
           # window, and electron-smoke checks that a second launch raises it.
           dbus-run-session -- bash -c 'echo -n ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null; xvfb-run -a bash -c "openbox & sleep 1; npm run verify -- --suites \"\$SUITES\""'
+      - name: Fetch the Windows terminal fixture dependency
+        if: runner.os == 'Windows'
+        run: cargo fetch --locked --target x86_64-pc-windows-msvc --manifest-path packages/terminals-core/Cargo.toml
       - name: Window suites (macOS, Windows)
         if: runner.os != 'Linux'
         run: npm run verify -- --suites ${{ env.SUITES }}
