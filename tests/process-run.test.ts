@@ -116,6 +116,21 @@ describe('P14-clean-run (QGD-FRM-0030, QGD-PRC-0007)', () => {
     expect(f.saved().at).toBe(2000); expect(f.saved().run).toBe(id);
   });
 
+  it('never adopts a process older than the parent it names, as a Windows parent id outlives its process (#222)', async () => {
+    const win = (pid: number, ticks: number, ppid = 900): ProcessRow => ({ pid, start: `win:${ticks}`, ppid });
+    const f = fixture(null, [win(1, 5000), win(7, 4000, 1), win(8, 6000, 1)]);
+    f.deps.table.read.mockImplementation(() => structuredClone(f.rows));
+    const run = (await beginProcessRun(true, f.deps))!; run.capture();
+    expect(f.saved().children.map(child => child.pid)).toEqual([8]);
+  });
+
+  it('leaves alone a recorded child older than its recorded parent, from a record written before #222', async () => {
+    const old = { ...previous(), children: [{ pid: 21, start: 'mac:1600000000:1', parent: birth(20) }] };
+    const f = fixture(old, [row(1), { pid: 21, start: 'mac:1600000000:1', ppid: 20 }]);
+    await beginProcessRun(true, f.deps);
+    expect(f.table.end).not.toHaveBeenCalled();
+  });
+
   it('records replacement children but never adopts children of a reused former parent', async () => {
     const f = fixture(null, [row(1), row(3, 1)]); const run = (await beginProcessRun(true, f.deps))!; run.capture();
     f.rows.splice(1, 1, row(3, 999, 2), row(4, 3)); run.capture();
