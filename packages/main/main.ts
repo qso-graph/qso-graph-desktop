@@ -505,16 +505,20 @@ if (!app.requestSingleInstanceLock()) {
       });
       const following = integrations;
       broker.enablement.onChange(() => following.reconcile());
-      settingChanged = key => { if (key === 'grants') following.reconcile(); };
     }
 
     const terminalDirectory = app.isPackaged ? join(process.resourcesPath, 'programs')
       : join(app.getAppPath(), 'vendor', 'programs', `${process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`);
-    const stopTerminals = startTerminalsBroker({
-      appDirectory: app.getAppPath(), resourcesDirectory: terminalDirectory, saved: load().panel,
+    const { panel: savedPanel, screenReaderSupport } = load();
+    const terminals = startTerminalsBroker({
+      appDirectory: app.getAppPath(), resourcesDirectory: terminalDirectory, saved: savedPanel, screenReaderSupport,
       save: panel => save({ ...load(), panel }), table: processTable,
       captureProgram: (pid, parent) => processRun?.captureProgram(pid, parent)
     });
+    settingChanged = key => {
+      if (key === 'grants') integrations?.reconcile();
+      if (key === 'screenReaderSupport') terminals.setScreenReaderSupport(load().screenReaderSupport);
+    };
 
     // Updates (QGD-FRM-0019): asked once a day through the credential core,
     // applied as the application quits. A development run or a pull
@@ -553,7 +557,7 @@ if (!app.requestSingleInstanceLock()) {
         extensionBroker?.stop();
         updater.stop();
         stopCallsignBroker(); stopSettingsBroker(); stopWhatsNew(); stopAppearanceBroker(); links.stop(); stopLogsBroker();
-        await Promise.allSettled([stopTerminals(), integrations?.stop(), storageBroker.stop()
+        await Promise.allSettled([terminals.stop(), integrations?.stop(), storageBroker.stop()
           .catch(() => log.warn({}, 'storage did not close cleanly'))]);
         // Freeze the journal before will-quit may start the detached updater.
         processRun?.stop();

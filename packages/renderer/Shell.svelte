@@ -45,6 +45,7 @@
     // Home's cards and pins (QGD-HOM-*).
     home: HomeStore;
     onChooseTheme: (choice: ThemeChoice) => Promise<boolean>;
+    onSetScreenReaderSupport?: (enabled: boolean) => Promise<boolean>;
     // Turning an extension off or on (QGD-HOM-0007).
     onSetExtension: (id: string, enabled: boolean) => Promise<boolean>;
     // Loading or updating one reference resource, when the operator asks.
@@ -97,7 +98,7 @@
     terminals?: TerminalBridge;
   }
   const {
-    store, home, onChooseTheme, onSetExtension, onUpdateReference, onSetLevel, onExport, onSetIntegration,
+    store, home, onChooseTheme, onSetScreenReaderSupport, onSetExtension, onUpdateReference, onSetLevel, onExport, onSetIntegration,
     onSyncTqsl, onSaveStation, onDeleteStation, onSetActiveStation, onStationFromPark, onStationChoices, onLookUpParks, onCountiesAt, onCloseUpdate, onOpenWhatsNew, onCloseWhatsNew, onStationFromSummit, onOpenPage, onAreaChoices, onAreaDefault, onSaveArea,
     onCreateCallsign, onSaveCredential, onFinishSetup,
     onExportCallsigns, onInspectImport, onApplyImport, version, terminals,
@@ -354,7 +355,9 @@
       />
     </div>
     <div class="page" hidden={shell.page !== 'settings'}>
-      <SettingsPage {version} tab={shell.settingsTab} onShowTab={settingsTab => store.set({ settingsTab })} themeChoice={shell.themeChoice} {onChooseTheme} extensions={shell.extensions} refusedExtensions={shell.refusedExtensions} {onSetExtension} storage={shell.storage} {onUpdateReference} onOpenDocument={name => onOpenPage({ type: 'document', name })}
+      <SettingsPage {version} tab={shell.settingsTab} onShowTab={settingsTab => store.set({ settingsTab })} themeChoice={shell.themeChoice} {onChooseTheme}
+        screenReaderSupport={shell.screenReaderSupport} {onSetScreenReaderSupport}
+        extensions={shell.extensions} refusedExtensions={shell.refusedExtensions} {onSetExtension} storage={shell.storage} {onUpdateReference} onOpenDocument={name => onOpenPage({ type: 'document', name })}
         onBackup={onExportCallsigns} onInspectBackup={onInspectImport} onRestore={onApplyImport}
         update={shell.update} updateCheck={shell.updateCheck} updateTrack={shell.updateTrack}
         {onSetUpdateCheck} {onSetUpdateTrack} {onCheckUpdates} {onInstallUpdate} {onRestartToUpdate} {onOpenRelease} {onOpenWhatsNew}

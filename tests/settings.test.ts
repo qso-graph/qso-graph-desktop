@@ -128,18 +128,30 @@ describe('QGD-SEC-0006 the settings channel rejects rather than coerces', () => 
 describe('QGD-ENG-0003 reading a settings file that is not what we wrote', () => {
   const panel = { layout: { tab: 'terminals', height: 300 }, entries: [] };
   it('reads what is valid and defaults the rest, key by key', () => {
-    expect(readSettings({ theme: 'dark' })).toEqual({ theme: 'dark', tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
+    expect(readSettings({ theme: 'dark' })).toEqual({ theme: 'dark', screenReaderSupport: false, tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
     // A hand-edited or older file must not take the whole thing down.
-    expect(readSettings({ theme: 'sepia' })).toEqual({ theme: 'dark', tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
-    expect(readSettings({ unknown: true })).toEqual({ theme: 'dark', tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
-    expect(readSettings(null)).toEqual({ theme: 'dark', tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
-    expect(readSettings('not an object')).toEqual({ theme: 'dark', tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
+    expect(readSettings({ theme: 'sepia' })).toEqual({ theme: 'dark', screenReaderSupport: false, tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
+    expect(readSettings({ unknown: true })).toEqual({ theme: 'dark', screenReaderSupport: false, tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
+    expect(readSettings(null)).toEqual({ theme: 'dark', screenReaderSupport: false, tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
+    expect(readSettings('not an object')).toEqual({ theme: 'dark', screenReaderSupport: false, tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
   });
 
   it('ignores an inherited property rather than reading it as a setting', () => {
     const hostile = Object.create({ theme: 'dark' }) as Record<string, unknown>;
-    expect(readSettings(hostile)).toEqual({ theme: 'dark', tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
+    expect(readSettings(hostile)).toEqual({ theme: 'dark', screenReaderSupport: false, tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [], updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel, pageSettings: {} });
   });
+});
+
+it('QGD-FRM-0035 persists the screen reader choice and accepts only booleans', () => {
+  expect(readSettings({}).screenReaderSupport).toBe(false);
+  for (const value of [true, false]) {
+    expect(validateSettingsCommand({ type: 'write', key: 'screenReaderSupport', value })).toBe(true);
+    expect(readSettings(JSON.parse(JSON.stringify({ screenReaderSupport: value }))).screenReaderSupport).toBe(value);
+  }
+  for (const value of [1, 'true', null, {}]) {
+    expect(validateSettingsCommand({ type: 'write', key: 'screenReaderSupport', value })).toBe(false);
+    expect(readSettings({ screenReaderSupport: value }).screenReaderSupport).toBe(false);
+  }
 });
 
 describe('QGD-FRM-0001 where the system appearance is read from', () => {

@@ -114,6 +114,7 @@ mount(Shell, {
   target: document.body,
   props: { terminals: (window as Window & { terminals?: TerminalBridge }).terminals,
     store: shell, home, onChooseTheme: setThemeChoice, onSetExtension: setExtensionEnabled, onUpdateReference: updateReference,
+    ...(PLATFORM === 'linux' ? { onSetScreenReaderSupport: setScreenReaderSupport } : {}),
     onSyncTqsl: syncTqsl, onSaveStation: saveStation, onDeleteStation: deleteStation, onSetActiveStation: setActiveStation, onStationFromPark: stationFromPark, onStationChoices: stationChoices, onLookUpParks: lookUpParks, onCountiesAt: countiesAt, onCloseUpdate: closeUpdate, onOpenWhatsNew: openWhatsNew, onCloseWhatsNew: closeWhatsNew, onStationFromSummit: stationFromSummit, onOpenPage: openPage, onAreaChoices: areaChoices, onAreaDefault: areaDefault, onSaveArea: saveArea,
     onSetLevel: setLogLevel, onExport: exportDiagnostics, onSetIntegration: setIntegration,
     onExportCallsigns: exportCallsigns, onInspectImport: inspectImport, onApplyImport: applyImport,
@@ -658,6 +659,13 @@ export async function setThemeChoice(choice: ThemeChoice): Promise<boolean> {
   return true;
 }
 
+async function setScreenReaderSupport(enabled: boolean): Promise<boolean> {
+  const reply = await window.settings.request({ type: 'write', key: 'screenReaderSupport', value: enabled });
+  if (!reply.ok) return false;
+  shell.set({ screenReaderSupport: reply.data.screenReaderSupport });
+  return true;
+}
+
 async function loadTheme(): Promise<void> {
   const reply = await window.settings.request({ type: 'read' });
   // A settings channel that cannot answer must not leave the window unthemed.
@@ -674,7 +682,8 @@ async function loadTheme(): Promise<void> {
     }
     shell.set({ updateLine: start.line });
   }
-  if (reply.ok) shell.set({ area: reply.data.area, updateCheck: reply.data.updateCheck, updateTrack: reply.data.updateTrack });
+  if (reply.ok) shell.set({ screenReaderSupport: reply.data.screenReaderSupport,
+    area: reply.data.area, updateCheck: reply.data.updateCheck, updateTrack: reply.data.updateTrack });
   shell.set({ themeChoice });
   startTheme();
 }

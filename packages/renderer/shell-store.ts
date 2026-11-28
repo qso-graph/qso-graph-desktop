@@ -109,6 +109,7 @@ export interface ShellState {
   // The call and the description, "W1AW · Home", where both are wanted.
   activeCallsignLabel: string;
   themeChoice: ThemeChoice;
+  screenReaderSupport: boolean;
   // Undefined until the main process has answered. The Logs page shows that it
   // is still reading rather than a level that might be wrong.
   logs: LogsStatus | undefined;
@@ -188,6 +189,7 @@ export const INITIAL_SHELL: ShellState = {
   activeCallsignId: '',
   activeCallsignLabel: '',
   themeChoice: 'dark',
+  screenReaderSupport: false,
   logs: undefined,
   storage: undefined,
   // Both decided once the callsigns have been read, not before: a shell that
