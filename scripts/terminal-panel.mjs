@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { cargoPath, rustcPath } from './cargo-path.mjs';
 import { assertNoVisibleWindow } from './no-visible-window.mjs';
-import { expectDomColors, expectWebglColors, loseWebglContext, preserveWebglPixels } from './terminal-colors.mjs';
+import { expectDomColors, expectWebglColors, loseWebglContext, preserveWebglPixels, webglCanvas } from './terminal-colors.mjs';
 import { listProcesses } from './platform-process.mjs';
 import { readRunRecord } from '../dist/main/process-run.js';
 import { sameProcess, systemProcessTable } from '../dist/main/process-platform.js';
@@ -49,13 +49,10 @@ async function fixtureIdentity() {
 }
 const exists = identity => table.read().some(row => sameProcess(row, identity));
 
-async function launch(webgl = false) {
-  // The original panel checks observe DOM rows. Exercise that path with
-  // WebGL unavailable. Use Mesa's Vulkan driver on Linux test runners,
-  // which have no hardware GPU, for the canvas and context-loss checks.
-  const args = webgl
-    ? (linux ? ['--use-gl=angle', '--use-angle=vulkan', '--ignore-gpu-blocklist'] : [])
-    : ['--disable-webgl'];
+async function launch({ disableWebgl = false } = {}) {
+  // Linux CI uses Mesa's Vulkan driver for WebGL without a hardware GPU.
+  const args = disableWebgl ? ['--disable-webgl']
+    : linux ? ['--use-gl=angle', '--use-angle=vulkan', '--ignore-gpu-blocklist'] : [];
   app = await electron.launch({ executablePath, args: [...args, '.'], cwd, timeout: 30_000, env: {
     ...process.env, LANG: 'C', LC_ALL: 'C', QG_DESKTOP_TERMINAL_REPORT: diagnostics, QG_DESKTOP_TERMINALS_TEST: '1', QG_DESKTOP_TERMINALS_TEST_HOME: home, QG_DESKTOP_EXTENSION_DIRS: '', QG_DESKTOP_TERMINAL_SENTINEL: 'not-for-the-program',
     QG_DESKTOP_PROFILE_DIR: profile, QG_DESKTOP_USER_DATA_DIR: userData, QG_DESKTOP_LOG_DIR: join(directory, 'logs'),
@@ -67,15 +64,24 @@ async function launch(webgl = false) {
   return page;
 }
 
-function renderedGrid(rows) {
-  return rows.evaluate(node => {
-    // xterm's DOM renderer rounds its screen width to whole CSS pixels.
-    // Measure its monospace cell using the painted row's font.
-    const row = node.firstElementChild;
-    const style = getComputedStyle(row);
+const terminalHost = screen => screen.locator('.terminal-host');
+const readVisibleText = screen => terminalHost(screen).evaluate(node => node.qgTerminalVisibleText());
+const expectVisibleText = (screen, message, timeout = 10_000) =>
+  expect.poll(() => readVisibleText(screen), { message, timeout });
+const rendererUsed = async screen => await webglCanvas(screen).count() ? 'WebGL' : 'DOM';
+
+function renderedGrid(screen) {
+  return screen.locator('.xterm-screen').evaluate(node => {
+    // Measure the rendered surface and its cells independently of the grid
+    // reported in the start/resize IPC. WebGL floors the device cell width.
+    const canvas = node.querySelector(':scope > canvas:not([class])');
     const ctx = new OffscreenCanvas(1, 1).getContext('2d');
-    ctx.font = style.fontSize + ' ' + style.fontFamily;
-    return { cols: Math.round(parseFloat(style.width) / ctx.measureText('W').width), rows: node.childElementCount };
+    ctx.font = '13px monospace';
+    const char = ctx.measureText('W');
+    const cellHeight = Math.ceil((char.fontBoundingBoxAscent + char.fontBoundingBoxDescent) * devicePixelRatio);
+    return canvas
+      ? { cols: Math.round(canvas.width / Math.floor(char.width * devicePixelRatio)), rows: Math.round(canvas.height / cellHeight) }
+      : { cols: Math.round(node.clientWidth / char.width), rows: Math.round(node.clientHeight * devicePixelRatio / cellHeight) };
   });
 }
 
@@ -94,49 +100,71 @@ async function appearanceSwitch(page) {
   return page.getByRole('region', { name: 'Appearance' }).getByRole('switch', { name: 'Screen reader support' });
 }
 
-async function checkAcceleratedColors() {
-  const page = await launch(true);
-  await preserveWebglPixels(page);
+async function expectColorText(screen, accessible) {
+  const swatches = 'HHHH MMMM EEEE WWWW';
+  await expectVisibleText(screen, 'The viewport contains the color swatches').toContain(swatches);
+  // Check that screen-reader users get the same row that is in the viewport.
+  if (accessible) {
+    const firstRow = (await readVisibleText(screen)).split('\n')[0];
+    expect(firstRow).toBe(swatches);
+    await expect(accessible).toContainText(firstRow);
+  }
+}
+
+async function checkColors({ disableWebgl }) {
+  const page = await launch({ disableWebgl });
+  if (!disableWebgl) await preserveWebglPixels(page);
   await page.getByRole('button', { name: 'Show panel', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Desktop panel' });
   await panel.getByRole('tab', { name: 'Terminals' }).click();
   await panel.getByRole('button', { name: 'Start Terminal test program', exact: true }).click();
   const screen = panel.getByRole('group', { name: 'Terminal test program' });
+  await expectVisibleText(screen, 'The color fixture is ready in the viewport').toContain('QG fixture ready');
   await drawColors(screen.locator('textarea.xterm-helper-textarea'));
+  if (disableWebgl) {
+    await expectDomColors(screen);
+    console.log('Terminal colors (WebGL disabled): DOM CSS.');
+    return;
+  }
+
   await expectWebglColors(screen);
+  console.log('Terminal colors: WebGL pixels.');
   const accessible = screen.locator('.xterm-accessibility-tree');
   const screenReader = linux || await accessible.count() > 0;
-  if (screenReader) await expect(accessible).toContainText('HHHH MMMM EEEE WWWW');
+  await expectColorText(screen, screenReader ? accessible : undefined);
   await loseWebglContext(screen);
   await expectDomColors(screen);
-  if (screenReader) await expect(accessible).toContainText('HHHH MMMM EEEE WWWW');
+  console.log('Terminal colors (WebGL context lost): DOM CSS.');
+  await expectColorText(screen, screenReader ? accessible : undefined);
 }
 
-async function flood(screen, keys, rows) {
+async function flood(screen, keys) {
   const mode = await screen.locator('.xterm-accessibility').count() ? 'on' : 'off';
+  const renderer = await rendererUsed(screen);
+  const host = terminalHost(screen);
   await keys.focus();
   await keys.pressSequentially('flood');
-  await rows.evaluate(node => {
+  await host.evaluate(node => {
     delete node.dataset.qgFloodMs;
     const start = performance.now();
-    const paint = new MutationObserver(() => {
-      if (!node.textContent.includes('QG flood complete')) return;
+    const paint = () => {
+      if (!node.qgTerminalVisibleText().includes('QG flood complete')) return;
       node.dataset.qgFloodMs = String(Math.round(performance.now() - start));
-      paint.disconnect();
-    });
-    paint.observe(node, { childList: true, characterData: true, subtree: true });
+      node.removeEventListener('qg-terminal-render', paint);
+    };
+    node.addEventListener('qg-terminal-render', paint);
   });
   await keys.press('Enter');
   try {
-    await expect(rows).toContainText('QG flood complete', { timeout: 30_000 });
+    await expect(host).toHaveAttribute('data-qg-flood-ms', /^\d+$/, { timeout: 30_000 });
   } finally {
-    const ms = await rows.getAttribute('data-qg-flood-ms');
-    console.log(`Terminal flood (screen reader ${mode}): ${ms === null ? 'completion not drawn within 30,000 ms' : `${ms} ms to draw`}.`);
+    const ms = await host.getAttribute('data-qg-flood-ms');
+    console.log(`Terminal flood (${renderer}, screen reader ${mode}): ${ms === null ? 'completion not drawn within 30,000 ms' : `${ms} ms to draw`}.`);
   }
 }
 
-async function expectBoundedScrollback(screen, rows) {
-  const viewportRows = await rows.locator(':scope > div').count();
+async function expectBoundedScrollback(screen) {
+  const { rows: viewportRows } = await renderedGrid(screen);
   expect(viewportRows).toBeGreaterThan(0);
   // xterm reports the size of the actual buffer, including the viewport,
   // through the accessibility tree. The flood fills the configured history.
@@ -144,21 +172,23 @@ async function expectBoundedScrollback(screen, rows) {
     .toHaveAttribute('aria-setsize', String(scrollback + viewportRows));
 }
 
-async function contestRate(rows, keys) {
-  await rows.evaluate(node => {
+async function contestRate(screen, keys) {
+  const renderer = await rendererUsed(screen);
+  await terminalHost(screen).evaluate(node => {
     window.qgPacedDraws = [];
-    const paint = new MutationObserver(() => {
-      const drawn = Number([...node.textContent.matchAll(/QG paced (\d{4}) -{31}/g)].at(-1)?.[1]);
+    const paint = () => {
+      const text = node.qgTerminalVisibleText();
+      const drawn = Number([...text.matchAll(/QG paced (\d{4}) -{31}/g)].at(-1)?.[1]);
       if (drawn && drawn !== window.qgPacedDraws.at(-1)?.drawn) window.qgPacedDraws.push({ drawn, at: Date.now() });
-      if (node.textContent.includes('QG paced complete')) paint.disconnect();
-    });
-    paint.observe(node, { childList: true, characterData: true, subtree: true });
+      if (text.includes('QG paced complete')) node.removeEventListener('qg-terminal-render', paint);
+    };
+    node.addEventListener('qg-terminal-render', paint);
   });
   await keys.focus();
   await keys.pressSequentially('pace');
   await keys.press('Enter');
-  await expect(rows).toContainText('QG paced complete', { timeout: 35_000 });
-  await expect(rows).toContainText('QG paced 4500');
+  await expectVisibleText(screen, 'Paced output completes in the viewport', 35_000).toContain('QG paced complete');
+  await expectVisibleText(screen, 'Paced line 4500 is visible').toContain('QG paced 4500');
   const progress = await readFile(join(home, 'qg-terminal-paced-progress'), 'utf8');
   const writes = progress.trimEnd().split('\n').map(line => line.split(' ').map(Number));
   expect(writes).toHaveLength(4500);
@@ -167,18 +197,20 @@ async function contestRate(rows, keys) {
   expect(duration).toBeGreaterThanOrEqual(29_900);
   expect(duration).toBeLessThanOrEqual(31_000);
 
-  // Compare at actual DOM paints. Even a window with infrequent compositor
+  // Compare after xterm draws. Even a window with infrequent compositor
   // frames must draw current lines when it paints. Sample while the writer
   // is still active so a final drain cannot conceal a backlog.
-  const draws = await rows.page().evaluate(() => window.qgPacedDraws);
-  const first = draws.find(({ at }) => at >= writes[149][1] && at < writes[449][1]);
-  const last = draws.findLast(({ at }) => at >= writes[4199][1] && at < writes[4499][1]);
+  const draws = () => screen.page().evaluate(() => window.qgPacedDraws);
+  await expect.poll(async () => (await draws()).at(-1)?.drawn, { message: 'Line 4500 was drawn' }).toBe(4500);
+  const samples = await draws();
+  const first = samples.find(({ at }) => at >= writes[149][1] && at < writes[449][1]);
+  const last = samples.findLast(({ at }) => at >= writes[4199][1] && at < writes[4499][1]);
   expect(first, 'a draw during the first three seconds').toBeDefined();
   expect(last, 'a draw in the last two seconds while the writer is active').toBeDefined();
   const writtenAt = at => writes.findLast(([ , time]) => time <= at)[0];
   const startLag = writtenAt(first.at) - first.drawn;
   const endLag = writtenAt(last.at) - last.drawn;
-  console.log(`Terminal contest rate: 4,500 lines in ${duration} ms, early lag ${startLag} lines, end lag ${endLag} lines, line 4500 drawn.`);
+  console.log(`Terminal contest rate (${renderer}): 4,500 lines in ${duration} ms, early lag ${startLag} lines, end lag ${endLag} lines, line 4500 drawn.`);
   expect(startLag).toBeLessThanOrEqual(10);
   expect(endLag).toBeLessThanOrEqual(10);
   expect(endLag - startLag).toBeLessThanOrEqual(5);
@@ -247,28 +279,34 @@ try {
   expect(intercepted).toEqual({ links: 0, copies: 0 });
   await panel.getByRole('button', { name: 'Start Terminal test program' }).click();
   const screen = panel.getByRole('group', { name: 'Terminal test program' });
-  const rows = screen.locator('.xterm-rows');
+  const fixtureText = expectVisibleText(screen, 'Fixture text in the terminal viewport');
+  await fixtureText.toContain('QG fixture ready');
+  console.log(`Terminal viewport text: ${await rendererUsed(screen)}.`);
   if (windows) {
     await expect.poll(async () => (await readFile(traceFile, 'utf8')).includes('"type":"start"')).toBe(true);
     const start = JSON.parse((await readFile(traceFile, 'utf8')).split('\n')[0]);
     expect(start.type).toBe('start');
-    const grid = await renderedGrid(rows);
+    const grid = await renderedGrid(screen);
     expect({ cols: start.cols, rows: start.rows }).toEqual(grid);
     await expect.poll(() => readFile(join(home, 'qg-terminal-start-size'), 'utf8').catch(() => '')).toBe(gridText(grid));
   }
-  await expect(rows).toContainText('QG fixture ready');
-  await expect(rows).toContainText('arg tui');
-  await expect(rows).toContainText('env TERM=xterm-256color');
-  await expect(rows).toContainText('env COLORTERM=truecolor');
-  await expect(rows).not.toContainText('QG_DESKTOP_TERMINAL_SENTINEL');
-  await expect(rows).toContainText('QG sample link');
-  await expect(rows).not.toContainText('Refused title');
+  await fixtureText.toContain('arg tui');
+  await fixtureText.toContain('env TERM=xterm-256color');
+  await fixtureText.toContain('env COLORTERM=truecolor');
+  await fixtureText.not.toContain('QG_DESKTOP_TERMINAL_SENTINEL');
+  const sampleLink = 'QG sample link';
+  await fixtureText.toContain(sampleLink);
+  await fixtureText.not.toContain('Refused title');
   await expect.poll(() => page.title()).not.toMatch(/Refused title/);
-  const linkText = rows.getByText('QG sample link', { exact: true });
-  const linkBox = await linkText.boundingBox();
-  expect(linkBox, 'the link text must have been drawn').not.toBeNull();
-  const linkX = linkBox.x + linkBox.width / 2;
-  const linkY = linkBox.y + linkBox.height / 2;
+  const lines = (await readVisibleText(screen)).split('\n');
+  const linkRow = lines.findIndex(line => line.includes(sampleLink));
+  expect(linkRow, 'the link text is in the viewport').toBeGreaterThanOrEqual(0);
+  const linkCol = lines[linkRow].indexOf(sampleLink);
+  const surface = await screen.locator('.xterm-screen').boundingBox();
+  expect(surface, 'the terminal surface is visible').not.toBeNull();
+  const grid = await renderedGrid(screen);
+  const linkX = surface.x + (linkCol + sampleLink.length / 2) * surface.width / grid.cols;
+  const linkY = surface.y + (linkRow + 0.5) * surface.height / grid.rows;
   await page.mouse.move(linkX, linkY);
   await expect.poll(() => screen.locator('.xterm').evaluate(node => node.classList.contains('xterm-cursor-pointer'))).toBe(false);
   await page.mouse.click(linkX, linkY);
@@ -281,60 +319,59 @@ try {
     await keys.focus();
     await keys.pressSequentially('size');
     await keys.press('Enter');
-    await expect(rows).toContainText('QG console size ' + gridText(await renderedGrid(rows)));
+    await fixtureText.toContain('QG console size ' + gridText(await renderedGrid(screen)));
   }
   await page.keyboard.press(shortcut);
   await expect(panel).toBeHidden();
   await expect(page.getByRole('main')).toBeFocused();
   await page.keyboard.press(shortcut);
-  await expect(rows).toContainText('QG fixture ready');
+  await fixtureText.toContain('QG fixture ready');
   if (windows) {
-    const initial = await renderedGrid(rows);
+    const initial = await renderedGrid(screen);
     await panel.getByRole('button', { name: 'Maximize panel' }).click();
-    await expect.poll(async () => (await renderedGrid(rows)).rows).toBeGreaterThan(initial.rows);
-    const grid = await renderedGrid(rows);
+    await expect.poll(async () => (await renderedGrid(screen)).rows).toBeGreaterThan(initial.rows);
+    const grid = await renderedGrid(screen);
     await expect.poll(async () => (await readFile(traceFile, 'utf8')).trimEnd().split('\n')
       .map(line => JSON.parse(line)).filter(event => event.type === 'resize').at(-1)).toMatchObject(grid);
     await keys.focus();
     await keys.pressSequentially('keys');
     await keys.press('Enter');
-    await expect(rows).toContainText('QG keys ready ' + gridText(grid));
+    await fixtureText.toContain('QG keys ready ' + gridText(grid));
     for (const key of ['Shift+KeyM', 'Shift+KeyW', 'q', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown']) await keys.press(key);
-    await expect(rows).toContainText('QG keys received');
+    await fixtureText.toContain('QG keys received');
     await panel.getByRole('button', { name: 'Restore panel' }).click();
-    await expect.poll(() => renderedGrid(rows)).toEqual(initial);
+    await expect.poll(() => renderedGrid(screen)).toEqual(initial);
   }
-  await drawColors(keys);
-  await expectDomColors(screen);
   if (linux) {
     await expect(screen.locator('.xterm-accessibility')).toHaveCount(0);
-    await contestRate(rows, keys);
+    await contestRate(screen, keys);
   }
-  await flood(screen, keys, rows);
+  await flood(screen, keys);
   if (linux) {
     await (await appearanceSwitch(page)).check();
     await expect.poll(async () => JSON.parse(await readFile(saved, 'utf8')).screenReaderSupport).toBe(true);
     await expect(screen.locator('.xterm-accessibility')).toHaveCount(1);
-    await expectBoundedScrollback(screen, rows);
+    await expectBoundedScrollback(screen);
     await keys.pressSequentially('exit');
     await keys.press('Enter');
     await expect(controller).toContainText('Exited with status 0.');
     await controller.getByRole('button', { name: 'Start again: Terminal test program' }).click();
-    await expect(rows).toContainText('QG fixture ready');
-    await flood(screen, keys, rows);
-    await expectBoundedScrollback(screen, rows);
+    await fixtureText.toContain('QG fixture ready');
+    await flood(screen, keys);
+    await expectBoundedScrollback(screen);
   } else if (await screen.locator('.xterm-accessibility').count()) {
-    await expectBoundedScrollback(screen, rows);
+    await expectBoundedScrollback(screen);
   }
   await keys.pressSequentially('exit');
   await keys.press('Enter');
   await expect(controller).toContainText('Exited with status 0.');
-  await expect(rows).toContainText('QG flood complete');
+  await fixtureText.toContain('QG flood complete');
 
   await controller.getByRole('button', { name: 'Start QG DX Cluster' }).click();
   const dx = panel.getByRole('group', { name: 'QG DX Cluster' });
-  await expect(dx.locator('.xterm-rows')).toContainText('no sources file');
-  await expect(dx.locator('.xterm-rows')).toContainText('Create it as described');
+  const dxText = expectVisibleText(dx, 'QG DX Cluster setup text in the terminal viewport');
+  await dxText.toContain('no sources file');
+  await dxText.toContain('Create it as described');
   await expect(controller).toContainText('Exited with status', { timeout: 10_000 });
   await controller.getByRole('button', { name: 'Show Terminal test program beside the current terminal' }).click();
   await expect(dx).toBeVisible();
@@ -343,7 +380,7 @@ try {
   await controller.getByLabel('Terminal name').fill('My spots');
   await controller.getByRole('button', { name: 'Save name' }).click();
   await controller.getByRole('button', { name: 'Start again: Terminal test program' }).click();
-  await expect(screen.locator('.xterm-rows')).toContainText('QG fixture ready');
+  await fixtureText.toContain('QG fixture ready');
   await expect.poll(async () => Boolean(await fixtureIdentity())).toBe(true);
   const first = await fixtureIdentity();
   const knownBeforeCrash = table.read();
@@ -357,7 +394,7 @@ try {
   }).toBe(true);
 
   await controller.getByRole('button', { name: 'Start again: Terminal test program' }).click();
-  await expect(screen.locator('.xterm-rows')).toContainText('QG fixture ready');
+  await fixtureText.toContain('QG fixture ready');
   await controller.getByRole('button', { name: 'Close Terminal test program' }).click();
   await expect(page.getByRole('dialog', { name: 'Close this terminal?' })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -382,7 +419,9 @@ try {
   const panelHeight = () => restoredPanel.evaluate(element => element.getBoundingClientRect().height);
   const beforeStart = await panelHeight();
   await expect(restored.getByRole('button', { name: 'Start again: My spots' })).toBeVisible();
-  await expect(restored.getByRole('group', { name: 'My spots' }).locator('.xterm-rows')).not.toContainText('no sources file');
+  const spots = restored.getByRole('group', { name: 'My spots' });
+  const spotsText = expectVisibleText(spots, 'Restored QG DX Cluster viewport');
+  await spotsText.not.toContain('no sources file');
   // With a sources file, qg-dxc draws its full screen, and its screen library
   // asks the terminal for the cursor position first: an unanswered query
   // ended it with "The cursor position could not be read". The node is a
@@ -393,13 +432,13 @@ try {
     sources: [{ name: 'Loopback test node', node: '127.0.0.1:9', selected: true }]
   }));
   await restored.getByRole('button', { name: 'Start again: My spots' }).click();
-  const spots = restored.getByRole('group', { name: 'My spots' });
   await expect.poll(panelHeight).toBeGreaterThan(beforeStart);
-  await expect(spots.locator('.xterm-rows')).toContainText('Loopback test node');
+  await spotsText.toContain('Loopback test node');
+  console.log(`Restored terminal viewport text: ${await rendererUsed(spots)}.`);
   await spots.locator('.xterm-screen').click();
   await restored.keyboard.press('Enter');
-  await expect(spots.locator('.xterm-rows')).toContainText('QG DX Cluster');
-  await expect(spots.locator('.xterm-rows')).not.toContainText('cursor position');
+  await spotsText.toContain('QG DX Cluster');
+  await spotsText.not.toContain('cursor position');
   await restored.keyboard.press('q');
   await expect(restored.getByRole('complementary', { name: 'Terminal controller' })).toContainText('Exited with status');
   expect(await readLayout()).toEqual(operatorLayout);
@@ -417,7 +456,9 @@ try {
   await expect(add).toBeEnabled();
   await app.close();
 
-  await checkAcceleratedColors();
+  await checkColors({ disableWebgl: true });
+  await app.close();
+  await checkColors({ disableWebgl: false });
   await app.close();
   app = undefined;
   const trace = (await readFile(traceFile, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));

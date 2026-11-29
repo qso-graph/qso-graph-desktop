@@ -30,6 +30,8 @@
   let tab = $derived(layout.tab);
   let shown = $state<string[]>([]);
   let entries = $derived(view?.entries ?? []);
+  // Only the unpackaged broker with QG_DESKTOP_TERMINALS_TEST set lists the fixture.
+  let testMode = $derived(view?.programs.some(program => program.id === 'terminal-test') ?? false);
   let selected = $derived(shown.filter(id => entries.some(entry => entry.id === id)));
   let visible = $derived(selected.length ? selected : entries.slice(0, 1).map(entry => entry.id));
   let manuallyMaximized = $state(false);
@@ -314,7 +316,7 @@
         {#if view}
           <TerminalScreen id={entry.id} name={entry.name} visible={open && tab === 'terminals' && visible.includes(entry.id)}
             run={entry.state === 'starting' || entry.state === 'running' ? entry.run : 0}
-            running={entry.state === 'running'} screenReader={view.screenReader} scrollback={view.limits.scrollback}
+            running={entry.state === 'running'} screenReader={view.screenReader} scrollback={view.limits.scrollback} {testMode}
             {theme} onReady={screen => screenReady(entry.id, screen)}
             onInput={bytes => { if (view && bytes.byteLength <= view.limits.pieceBytes) control({ type: 'input', id: entry.id, run: entry.run, bytes }); }}
             onSize={command => sendSize(entry, command)} />

@@ -28,7 +28,8 @@ export async function preserveWebglPixels(page) {
 export async function expectWebglColors(screen) {
   const canvas = webglCanvas(screen);
   await expect(canvas).toBeVisible();
-  await expect(screen.locator('.xterm-rows')).toHaveCount(0);
+  // The DOM renderer adds aria-hidden row and selection containers here.
+  await expect(screen.locator('.xterm-screen > div[aria-hidden="true"]')).toHaveCount(0);
   await expect.poll(() => canvas.evaluate((element, expected) => {
     const gl = element.getContext('webgl2');
     const measure = new OffscreenCanvas(1, 1).getContext('2d');
