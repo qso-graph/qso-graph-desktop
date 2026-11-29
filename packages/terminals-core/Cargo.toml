@@ -1,0 +1,28 @@
+[package]
+name = "qg-terminals-core"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["addon"]
+addon = ["dep:napi", "dep:napi-derive"]
+
+[dependencies]
+napi = { version = "=3.14.0", default-features = false, features = ["napi8"], optional = true }
+napi-derive = { version = "=3.6.12", optional = true }
+[target.'cfg(windows)'.dependencies]
+portable-pty = "=0.9.0"
+
+[target.'cfg(unix)'.dependencies]
+pty-process = "=0.5.3"
+
+[build-dependencies]
+napi-build = "2"
+
+[target.'cfg(windows)'.dev-dependencies]
+# The fixture observes the child's console geometry and KEY_EVENT records.
+crossterm_winapi = "=0.9.1"

@@ -22,6 +22,7 @@
 
 <Story name="Default" />
 <Story name="Dark chosen" args={{ themeChoice: 'dark' }} />
+<Story name="Linux appearance" args={{ screenReaderSupport: true, onSetScreenReaderSupport: () => Promise.resolve(true) }} />
 <Story name="Extension off" args={{ tab: 'extensions', extensions: [{ id: 'on-the-air', name: 'On the Air', pages: ['Conditions'], enabled: false }] }} />
 <Story name="Reading extensions" args={{ tab: 'extensions', extensions: undefined }} />
 <Story name="Reference data not loaded" args={{ tab: 'data-sources', storage: { state: 'ready', reference: { adif: { state: 'not loaded' }, parks: { state: 'not loaded' }, programs: { state: 'not loaded' }, locations: { state: 'not loaded' }, summits: { state: 'not loaded' }, refreshing: false, resources: RESOURCES_NOT_LOADED } } }} />

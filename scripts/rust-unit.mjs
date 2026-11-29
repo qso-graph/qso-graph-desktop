@@ -8,9 +8,8 @@ import { join } from 'node:path';
 import { cargoPath } from './cargo-path.mjs';
 
 const cargo = await cargoPath();
-// Every crate, the credential core and Integrations' listener (QGD-INT-0001).
 // --release reuses the profile scripts/build-native.mjs already built.
-for (const crate of ['callsign-core', 'integrations-core']) {
-  const run = spawnSync(cargo, ['test', '--release', '--manifest-path', `packages/${crate}/Cargo.toml`], { stdio: 'inherit' });
+for (const crate of ['callsign-core', 'integrations-core', 'terminals-core']) {
+  const run = spawnSync(cargo, ['test', '--release', '--locked', '--manifest-path', `packages/${crate}/Cargo.toml`], { stdio: 'inherit' });
   if (run.status !== 0) { process.exitCode = run.status || 1; break; }
 }

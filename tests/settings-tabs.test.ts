@@ -77,7 +77,8 @@ beforeAll(async () => {
   render = (await server.ssrLoadModule('svelte/server')).render;
 });
 afterAll(async () => { await server?.close(); });
-const html = (tab: string) => render(Page, { props: { tab, themeChoice: 'dark', onChooseTheme: async () => true,
+const html = (tab: string, appearance = {}) => render(Page, { props: { tab, themeChoice: 'dark', onChooseTheme: async () => true,
+  ...appearance,
   extensions: [{ id: 'fixture', name: 'Fixture extension', pages: ['Fixture page'], enabled: false, grants: ['secret:fixture'] }],
   refusedExtensions: [{ folder: 'Fixture refused', reason: 'Not allowed' }],
   storage: { state: 'ready', reference: { resources: [...RESOURCES_NOT_LOADED, { ...RESOURCES_NOT_LOADED[0], id: 'fixture-dataset', name: 'Fixture dataset' }] } }
@@ -94,6 +95,13 @@ it('groups all existing content by type, drawing every resource and no official 
   for (const text of ['Fixture extension', 'role="switch"', 'Not loaded', 'Fixture refused', 'Not allowed']) expect(extensions.body).toContain(text);
   expect(general.body).not.toContain('data-resource='); expect(data.body).not.toContain('data-extension='); expect(extensions.body).not.toContain('backup-export');
   expect(body).not.toContain('secret:fixture');
+});
+it('QGD-FRM-0035 draws the screen reader switch inside Appearance when supported', () => {
+  expect(html('general')).not.toContain('Screen reader support');
+  const appearance = panel(html('general', { screenReaderSupport: true, onSetScreenReaderSupport: async () => true }), 'general')
+    .body.match(/aria-labelledby="appearance-title">([\s\S]*?)<\/section>/)?.[1];
+  expect(appearance).toContain('Screen reader support');
+  expect(appearance).toContain('role="switch" checked');
 });
 it('exposes three named tabs with matching labelled panels and only one selected tab stop', () => {
   for (const tab of ['general', 'data-sources', 'extensions']) {

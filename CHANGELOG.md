@@ -7,6 +7,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-29
+
+### Added
+
+- Run QG DX Cluster in a terminal in the panel beneath the page (#226)
+
+### Fixed
+
+- Show terminal theme colours in the Desktop panel (#226)
+- Grow the terminal panel to fit QG DX Cluster (#226)
+- QG DX Cluster starts in the panel with a sources file (#226)
+- Keep Windows terminal output in view after a program requests a resize (#226)
+- Show terminal output when a Windows program starts (#226)
+- Keep terminal output moving when Linux delays redraws (#226)
+- Add a Linux setting for terminal screen reader support (#226)
+
 ## [0.8.2] - 2026-11-28
 
 ### Fixed

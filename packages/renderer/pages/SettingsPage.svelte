@@ -71,6 +71,8 @@
     onShowTab?: (tab: SettingsTab) => void;
     themeChoice: Choice;
     onChooseTheme: (choice: Choice) => Promise<boolean>;
+    screenReaderSupport?: boolean;
+    onSetScreenReaderSupport?: (enabled: boolean) => Promise<boolean>;
     // Undefined while the main process has not answered.
     extensions?: readonly ExtensionSwitch[];
     // Extensions that did not load, so a missing one says why (QGD-APP-0011).
@@ -103,7 +105,8 @@
   }
   let {
     tab = $bindable('general'), onShowTab = () => {},
-    version = '', themeChoice, onChooseTheme, extensions, refusedExtensions = [], onSetExtension = () => Promise.resolve(false),
+    version = '', themeChoice, onChooseTheme, screenReaderSupport = false, onSetScreenReaderSupport,
+    extensions, refusedExtensions = [], onSetExtension = () => Promise.resolve(false),
     storage, onUpdateReference = () => Promise.resolve('The update could not be started.'),
     onOpenDocument = () => {},
     onBackup = () => Promise.resolve('Backing up is not available here.'),
@@ -138,6 +141,20 @@
   const resources = $derived(storage?.state === 'ready' ? storage.reference?.resources : undefined);
   const busy = $derived(storage?.reference?.refreshing === true);
   let referenceFailure = $state('');
+  let savingScreenReaderSupport = $state(false);
+  let screenReaderFailure = $state(false);
+
+  async function changeScreenReaderSupport(control: HTMLInputElement): Promise<void> {
+    savingScreenReaderSupport = true;
+    try {
+      screenReaderFailure = !(await onSetScreenReaderSupport?.(control.checked));
+    } catch {
+      screenReaderFailure = true;
+    } finally {
+      if (screenReaderFailure) control.checked = screenReaderSupport;
+      savingScreenReaderSupport = false;
+    }
+  }
 
   // "Updated today", "yesterday" or "N days ago", from the oldest fetch.
   // When it was last updated, as a date-time group in UTC, as hams give
@@ -239,12 +256,21 @@
     <!-- The notes for this version, above the icons' credit,
          as Help → What's New opens them. -->
     <p class="about-whats-new"><button type="button" class="link-button" id="about-whats-new" onclick={onOpenWhatsNew}>What's New in {versionName(version)}</button></p>
+    <p class="hint">Includes QG DX Cluster 0.7.1, GPL-3.0-or-later. Source: qso-graph/qso-graph-dxcluster.</p>
     <p class="hint about-credit" id="about-credit">QSO Graph contributors. GPL-3.0-or-later.<br>{#each FONT_AWESOME_CREDIT.split('\n') as line, i (i)}{line}<br>{/each}</p>
   </section>
 
   <section class="card" aria-labelledby="appearance-title">
     <h2 id="appearance-title">Appearance</h2>
     <ThemeChoice choice={themeChoice} onChoose={onChooseTheme} />
+    {#if onSetScreenReaderSupport}
+      <label class="extension-switch">
+        <span class="extension-name">Screen reader support</span>
+        <input type="checkbox" role="switch" checked={screenReaderSupport} disabled={savingScreenReaderSupport}
+          onchange={event => { void changeScreenReaderSupport(event.currentTarget); }} />
+      </label>
+      {#if screenReaderFailure}<p class="extension-error" role="alert">The setting could not be saved.</p>{/if}
+    {/if}
   </section>
 
   <UpdatesCard {update} check={updateCheck} track={updateTrack}

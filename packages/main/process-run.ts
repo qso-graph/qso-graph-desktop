@@ -94,6 +94,7 @@ export async function beginProcessRun(wonLock: boolean, deps: RunDependencies) {
       }
     }
     if (changed) deps.write(record);
+    return record.children.filter(child => live.some(row => sameProcess(row, child)));
   };
   capture();
   return {
@@ -145,6 +146,12 @@ export async function startProcessRun(wonLock: boolean, directory: string, table
   captureChild = run.capture;
   return {
     stop: () => { captureChild = undefined; try { run.stop(); } catch { /* not recorded */ } },
+    captureProgram: (pid: number, parent: number): ProcessIdentity | undefined => {
+      const live = run.capture();
+      const owner = live?.findLast(entry => entry.pid === parent);
+      const child = owner && live?.findLast(entry => entry.pid === pid && sameProcess(entry.parent, owner));
+      return child && { pid: child.pid, start: child.start };
+    },
     endChildren: run.endChildren
   };
 }

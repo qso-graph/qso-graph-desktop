@@ -11,11 +11,13 @@ import { isAreaEntry } from '../storage/area-entry.js';
 import { isWindowBounds, type WindowBounds } from './window-place.js';
 import { THEME_CHOICES, isThemeChoice, type ThemeChoice } from '../ui/theme-choice.js';
 import { MAX_ALLOWED, isAddress, isPort } from '../integrations/integration-contract.js';
+import { DEFAULT_PANEL, isPanelSettings, type PanelSettings } from '../terminals/terminal-contract.js';
 export { THEME_CHOICES, isThemeChoice, type ThemeChoice };
 
 export interface Settings {
   // QGD-FRM-0002: Dark is the default.
   theme: ThemeChoice;
+  screenReaderSupport: boolean;
   // Open destinations only; drafts and selection never go to disk.
   tabs: readonly string[];
   // The last inner Settings tab; destination selection still starts on Home.
@@ -71,6 +73,7 @@ export interface Settings {
   // on this computer alone. Written only through Integrations' channel,
   // which opens and closes the ports as it records them.
   integrations: Readonly<Record<string, AdapterSettings>>;
+  panel: PanelSettings;
   // Each page's own settings as the operator chose them on its Settings tab
   // (QGD-HOM-0017), by "extension/page" and the setting's id. Checked against
   // the page's manifest when used, so a choice a page no longer offers is its
@@ -155,8 +158,8 @@ export const DAY_ONE_PINS: readonly string[] = [];
 
 // Dark by default: rig control and SDR software is dark,
 // day or night. Light and System stay one choice away (QGD-FRM-0002).
-export const DEFAULT_SETTINGS: Settings = { theme: 'dark', tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [],
-  updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, pageSettings: {} };
+export const DEFAULT_SETTINGS: Settings = { theme: 'dark', screenReaderSupport: false, tabs: ['home'], settingsTab: 'general', grants: {}, pins: DAY_ONE_PINS, extensionsOn: [], seenVersion: '', lastRunVersion: '', updatedFrom: '', area: [],
+  updateCheck: true, updateTrack: 'stable', windowBounds: null, integrations: {}, panel: DEFAULT_PANEL, pageSettings: {} };
 
 // A version, as package.json writes one, or empty. Up to 60 characters: a lab
 // build's version is <release>-local.<YYYYMMDDHHMMSS>.<commit>.
@@ -242,7 +245,7 @@ export function isGrantMap(value: unknown): value is Readonly<Record<string, rea
 // channel, which stops the extension as it records it (QGD-HOM-0007).
 // Nor are the adapters' ports: they change only through Integrations'
 // channel, which opens and closes them as it records them (QGD-INT-0004).
-export type WritableSetting = Exclude<keyof Settings, 'pins' | 'extensionsOn' | 'windowBounds' | 'integrations' | 'pageSettings'>;
+export type WritableSetting = Exclude<keyof Settings, 'pins' | 'extensionsOn' | 'windowBounds' | 'integrations' | 'panel' | 'pageSettings'>;
 
 export type SettingsCommand =
   | { type: 'read' }
@@ -264,6 +267,7 @@ function keys(value: Record<string, unknown>, allowed: string[]): boolean {
 // rather than widening a general one.
 const VALIDATORS: { [K in WritableSetting]: (value: unknown) => value is Settings[K] } = {
   theme: isThemeChoice,
+  screenReaderSupport: isBoolean,
   tabs: isSavedTabs,
   settingsTab: isSettingsTab,
   grants: isGrantMap,
@@ -317,6 +321,7 @@ export function readSettings(stored: unknown): Settings {
     if (accepts(source[key])) settings[key] = source[key] as Settings[K];
   };
   read('theme', isThemeChoice);
+  read('screenReaderSupport', isBoolean);
   read('tabs', isSavedTabs);
   read('settingsTab', isSettingsTab);
   // Grants are read entry by entry, failing closed: an extension whose entry
@@ -338,6 +343,7 @@ export function readSettings(stored: unknown): Settings {
   else read('updateTrack', isUpdateTrack);
   read('windowBounds', isWindowBounds);
   read('integrations', isIntegrationSettings);
+  read('panel', isPanelSettings);
   read('pageSettings', isPageSettings);
   return settings;
 }

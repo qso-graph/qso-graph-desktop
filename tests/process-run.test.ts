@@ -172,9 +172,22 @@ describe('OS identity decoding and durable application journal', () => {
     const child = new EventEmitter(); recordUtilityProcess(child); f.rows.push(row(50, process.pid)); child.emit('spawn');
     const record = JSON.parse(readFileSync(join(directory, 'process-run.json'), 'utf8'));
     expect(record.children).toEqual([{ ...birth(50), parent: birth(process.pid) }]);
-    for (const file of ['callsign-broker', 'storage-broker', 'extension-broker', 'integrations-broker']) {
+    for (const file of ['callsign-broker', 'storage-broker', 'extension-broker', 'integrations-broker', 'terminals-broker']) {
       expect(readFileSync('packages/main/' + file + '.ts', 'utf8')).toMatch(/recordUtilityProcess\((worker|child)\)/);
     }
+  });
+
+  it('records a terminal program with its live utility identity and refuses a reused parent', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'qg-test-run-')); directories.push(directory);
+    const f = fixture(null, [row(process.pid), row(50, process.pid)]);
+    const run = (await startProcessRun(true, directory, f.table))!; stops.push(run.stop);
+    f.rows.push(row(51, 50), row(71, 70), row(70));
+    expect(run.captureProgram(51, 50)).toEqual(birth(51));
+    expect(run.captureProgram(71, 70)).toBeUndefined();
+    const path = join(directory, 'process-run.json');
+    expect(readRunRecord(JSON.parse(readFileSync(path, 'utf8')))?.children).toContainEqual({ ...birth(51), parent: birth(50) });
+    f.rows.splice(1, 2, row(50, 900, 2), row(51, 50, 2));
+    expect(run.captureProgram(51, 50)).toBeUndefined();
   });
 
   it('writes the run before returning and persists child identities to a private atomic record', async () => {

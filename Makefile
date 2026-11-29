@@ -4,7 +4,7 @@
 # this checkout: set it up, bring it up to date, run it, test it, and look at
 # and approve its screenshots.
 help:
-	@echo "make setup                 install dependencies and fetch the pinned reference data (once)"
+	@echo "make setup                 install dependencies and fetch the pinned reference data and programs (once)"
 	@echo "make update                pull this branch's latest, reinstall dependencies and build"
 	@echo "make start                 build and run the application"
 	@echo "make check                 the fast development pass (no window, seconds)"
@@ -25,6 +25,7 @@ setup:
 # turns the county sources into the county data that ships (QGD-STN-0010).
 	node scripts/fetch-adif.mjs
 	node scripts/fetch-counties.mjs
+	node scripts/programs.mjs
 # scripts/fetch-pota.mjs imports the POTA reader from dist/, so the build has to
 # have happened. It always had on a machine that had built before, which is why
 # this ordering was wrong for months without anyone noticing — the first clean
@@ -55,6 +56,7 @@ after-pull:
 	npm ci
 	node scripts/fetch-adif.mjs
 	node scripts/fetch-counties.mjs
+	node scripts/programs.mjs
 	npm run build
 
 # One suite by name, as the CI window jobs run them: `make suite SUITE=stations`.

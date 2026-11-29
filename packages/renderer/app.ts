@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { TerminalBridge } from '../terminals/terminal-contract.js';
 import {
   callsignLabel, isCredentialStatus, type Callsign, type Snapshot, type CredentialStatus, type CredentialTest, type ExportResult,
   type BackupPart, type ImportPreview, type ImportResult, type CallsignCommand, type CallsignReply, type ServiceSummary
@@ -111,8 +112,9 @@ window.addEventListener('offline', () => home.setConnection(false));
 
 mount(Shell, {
   target: document.body,
-  props: {
+  props: { terminals: (window as Window & { terminals?: TerminalBridge }).terminals,
     store: shell, home, onChooseTheme: setThemeChoice, onSetExtension: setExtensionEnabled, onUpdateReference: updateReference,
+    ...(PLATFORM === 'linux' ? { onSetScreenReaderSupport: setScreenReaderSupport } : {}),
     onSyncTqsl: syncTqsl, onSaveStation: saveStation, onDeleteStation: deleteStation, onSetActiveStation: setActiveStation, onStationFromPark: stationFromPark, onStationChoices: stationChoices, onLookUpParks: lookUpParks, onCountiesAt: countiesAt, onCloseUpdate: closeUpdate, onOpenWhatsNew: openWhatsNew, onCloseWhatsNew: closeWhatsNew, onStationFromSummit: stationFromSummit, onOpenPage: openPage, onAreaChoices: areaChoices, onAreaDefault: areaDefault, onSaveArea: saveArea,
     onSetLevel: setLogLevel, onExport: exportDiagnostics, onSetIntegration: setIntegration,
     onExportCallsigns: exportCallsigns, onInspectImport: inspectImport, onApplyImport: applyImport,
@@ -657,6 +659,13 @@ export async function setThemeChoice(choice: ThemeChoice): Promise<boolean> {
   return true;
 }
 
+async function setScreenReaderSupport(enabled: boolean): Promise<boolean> {
+  const reply = await window.settings.request({ type: 'write', key: 'screenReaderSupport', value: enabled });
+  if (!reply.ok) return false;
+  shell.set({ screenReaderSupport: reply.data.screenReaderSupport });
+  return true;
+}
+
 async function loadTheme(): Promise<void> {
   const reply = await window.settings.request({ type: 'read' });
   // A settings channel that cannot answer must not leave the window unthemed.
@@ -673,7 +682,8 @@ async function loadTheme(): Promise<void> {
     }
     shell.set({ updateLine: start.line });
   }
-  if (reply.ok) shell.set({ area: reply.data.area, updateCheck: reply.data.updateCheck, updateTrack: reply.data.updateTrack });
+  if (reply.ok) shell.set({ screenReaderSupport: reply.data.screenReaderSupport,
+    area: reply.data.area, updateCheck: reply.data.updateCheck, updateTrack: reply.data.updateTrack });
   shell.set({ themeChoice });
   startTheme();
 }

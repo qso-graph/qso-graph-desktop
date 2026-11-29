@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds the credential core and Integrations' listener against glibc 2.28, inside a
-# manylinux_2_28 container: $1 is where the credential core goes, $2 the listener.
+# Builds the native libraries against glibc 2.28. The destination arguments
+# are the credential core, Integrations' listener and QG Terminals.
 set -euo pipefail
 # A stalled mirror is given up on, not waited on: in CI (2026-10-28) this dnf, silenced, hung a
 # job twice for 18 minutes while the same step elsewhere took 2. minrate drops a mirror slower
@@ -26,3 +26,5 @@ cargo build --release --target-dir /tmp/core --manifest-path packages/callsign-c
 cp /tmp/core/release/libqg_callsign_core.so "$1"
 cargo build --release --target-dir /tmp/integrations --manifest-path packages/integrations-core/Cargo.toml
 cp /tmp/integrations/release/libqg_integrations_core.so "$2"
+cargo build --release --locked --target-dir /tmp/terminals --manifest-path packages/terminals-core/Cargo.toml
+cp /tmp/terminals/release/libqg_terminals_core.so "$3"

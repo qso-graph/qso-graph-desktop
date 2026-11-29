@@ -77,6 +77,7 @@ your station. [docs/RELEASES.md](docs/RELEASES.md) explains them.
   right now; and the parks in your area that have been activated least.
 - **Astro**: sunrise, sunset, twilight, the moon, and the gray line on a world map.
 - **Conditions**: solar flux, the K and A indices, NOAA's space weather and a band-by-band outlook.
+- **QG DX Cluster** in the desktop panel shows spots from the sources you configure.
 - **ADIF Lookup**: every ADIF field and list value, in ADIF's own words.
 - **Back up and restore** your callsigns and Locations, and run it **portable** from a USB stick.
 

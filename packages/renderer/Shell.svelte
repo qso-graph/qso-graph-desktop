@@ -10,7 +10,7 @@
 -->
 <script lang="ts">
   import type { AreaProgram } from '../storage/area-entry.js';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import Rail from '../ui/Rail.svelte';
   import { createAreaWork } from './area-work.js';
   import ConfirmDialog from '../ui/ConfirmDialog.svelte';
@@ -23,6 +23,8 @@
   import CallsignsPage from './pages/CallsignsPage.svelte';
   import SettingsPage from './pages/SettingsPage.svelte';
   import StationsPage from './pages/StationsPage.svelte';
+  import TerminalPanel from './pages/TerminalPanel.svelte';
+  import type { TerminalBridge } from '../terminals/terminal-contract.js';
   import IntegrationsPage from './pages/IntegrationsPage.svelte';
   import TroubleshootingPanel from './pages/TroubleshootingPanel.svelte';
   import AreaCard from './pages/AreaCard.svelte';
@@ -43,6 +45,7 @@
     // Home's cards and pins (QGD-HOM-*).
     home: HomeStore;
     onChooseTheme: (choice: ThemeChoice) => Promise<boolean>;
+    onSetScreenReaderSupport?: (enabled: boolean) => Promise<boolean>;
     // Turning an extension off or on (QGD-HOM-0007).
     onSetExtension: (id: string, enabled: boolean) => Promise<boolean>;
     // Loading or updating one reference resource, when the operator asks.
@@ -92,12 +95,13 @@
     onListVersions?: () => Promise<VersionChoice[]>;
     onInstallVersion?: (version: string) => void;
     version: string;
+    terminals?: TerminalBridge;
   }
   const {
-    store, home, onChooseTheme, onSetExtension, onUpdateReference, onSetLevel, onExport, onSetIntegration,
+    store, home, onChooseTheme, onSetScreenReaderSupport, onSetExtension, onUpdateReference, onSetLevel, onExport, onSetIntegration,
     onSyncTqsl, onSaveStation, onDeleteStation, onSetActiveStation, onStationFromPark, onStationChoices, onLookUpParks, onCountiesAt, onCloseUpdate, onOpenWhatsNew, onCloseWhatsNew, onStationFromSummit, onOpenPage, onAreaChoices, onAreaDefault, onSaveArea,
     onCreateCallsign, onSaveCredential, onFinishSetup,
-    onExportCallsigns, onInspectImport, onApplyImport, version,
+    onExportCallsigns, onInspectImport, onApplyImport, version, terminals,
     onSetUpdateCheck, onSetUpdateTrack, onCheckUpdates, onInstallUpdate, onRestartToUpdate, onOpenRelease,
     onListVersions, onInstallVersion
   }: Props = $props();
@@ -201,6 +205,35 @@
     return grid ? `${activeStation.name} · ${grid}` : activeStation.name;
   });
 
+  let page: HTMLElement;
+  let returnFocus: HTMLElement | undefined;
+  let panelOpen = $state(false);
+  function togglePanel(): void {
+    if (!panelOpen) {
+      const active = document.activeElement;
+      returnFocus = active instanceof HTMLElement && page.contains(active) ? active : undefined;
+      panelOpen = true;
+    } else {
+      panelOpen = false;
+      void tick().then(() => {
+        const target = returnFocus && page.contains(returnFocus) && !returnFocus.closest('[hidden]') ? returnFocus : page;
+        target.focus();
+      });
+    }
+  }
+  $effect(() => {
+    if (!terminals) return;
+    const platform = (globalThis as { callsigns?: { platform?: string } }).callsigns?.platform;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'j' || event.shiftKey || event.altKey
+        || (platform === 'darwin' ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) togglePanel();
+    };
+    window.addEventListener('keydown', shortcut, true);
+    return () => window.removeEventListener('keydown', shortcut, true);
+  });
 </script>
 
 <header>
@@ -217,7 +250,7 @@
       onShow={id => store.showTab(id)} onClose={id => store.closeTab(id)}
       onCloseOthers={id => store.closeOtherTabs(id)} onCloseAll={() => store.closeAllTabs()}
       onReorder={(id, target) => store.reorderTab(id, target)} />
-  <main>
+  <main bind:this={page} tabindex="-1">
     <div class="page" hidden={shell.page !== 'home'}>
       <HomePage
         home={homeModel}
@@ -322,13 +355,19 @@
       />
     </div>
     <div class="page" hidden={shell.page !== 'settings'}>
-      <SettingsPage {version} tab={shell.settingsTab} onShowTab={settingsTab => store.set({ settingsTab })} themeChoice={shell.themeChoice} {onChooseTheme} extensions={shell.extensions} refusedExtensions={shell.refusedExtensions} {onSetExtension} storage={shell.storage} {onUpdateReference} onOpenDocument={name => onOpenPage({ type: 'document', name })}
+      <SettingsPage {version} tab={shell.settingsTab} onShowTab={settingsTab => store.set({ settingsTab })} themeChoice={shell.themeChoice} {onChooseTheme}
+        screenReaderSupport={shell.screenReaderSupport} {onSetScreenReaderSupport}
+        extensions={shell.extensions} refusedExtensions={shell.refusedExtensions} {onSetExtension} storage={shell.storage} {onUpdateReference} onOpenDocument={name => onOpenPage({ type: 'document', name })}
         onBackup={onExportCallsigns} onInspectBackup={onInspectImport} onRestore={onApplyImport}
         update={shell.update} updateCheck={shell.updateCheck} updateTrack={shell.updateTrack}
         {onSetUpdateCheck} {onSetUpdateTrack} {onCheckUpdates} {onInstallUpdate} {onRestartToUpdate} {onOpenRelease} {onOpenWhatsNew}
         {onListVersions} {onInstallVersion} />
     </div>
   </main>
+  {#if terminals}
+    <TerminalPanel bridge={terminals} integrations={shell.integrations} open={panelOpen}
+      onClose={togglePanel} />
+  {/if}
   </div>
 </div>
 <!-- An extension's own settings, on its area's Settings tab
@@ -343,6 +382,7 @@
            activeStation={activeStationName}
            onOpenCallsigns={() => store.set({ page: 'callsigns', extensionPage: null })}
            onOpenLocations={() => store.set({ page: 'stations', extensionPage: null })}
+           onTogglePanel={terminals ? togglePanel : undefined} {panelOpen}
            onOpenTroubleshooting={() => store.set({ troubleshooting: true })}
            update={updateNote} onWhatsNew={onOpenRelease} {onInstallUpdate} {onRestartToUpdate} />
 {#if shell.troubleshooting}
@@ -361,6 +401,7 @@
   onCancel={() => store.answerClose('cancel')} />
 {#if shell.closeError}<p class="close-error" role="alert">{shell.closeError}</p>{/if}
 <style>
+  .destinations:has(:global(#desktop-panel.maximized:not([hidden]))) > main { display: none; }
   .setup-page { display: contents; }
   .close-error { position: fixed; bottom: 36px; right: 16px; padding: 12px; background: var(--surface); color: var(--danger); border: 1px solid var(--border); }
 </style>
