@@ -46,6 +46,7 @@
     sizing.fit();
     onReady({
       focus: () => screen.focus(), reset: () => screen.reset(),
+      measure: sizing.measure,
       start: sizing.start,
       write: (bytes, done) => screen.write(bytes, () => {
         if (restoreSize) { restoreSize = false; sizing.report(); }

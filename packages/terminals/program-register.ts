@@ -8,7 +8,13 @@ const releaseAssets = {
 
 export type ProgramPlatform = keyof typeof releaseAssets;
 interface Asset { file: string; sha256: string }
-export interface ProgramInfo { id: 'qg-dxc' | 'terminal-test'; name: string; version: string; connects: string; screenReader: string }
+export const MAX_TERMINAL_COLS = 500;
+export const MAX_TERMINAL_ROWS = 300;
+export interface TerminalSize { cols: number; rows: number }
+export interface ProgramInfo {
+  id: 'qg-dxc' | 'terminal-test'; name: string; version: string;
+  minimum: TerminalSize; connects: string; screenReader: string;
+}
 export interface Program extends ProgramInfo { id: 'qg-dxc'; args: ['tui']; assets: Record<ProgramPlatform, Asset> }
 export interface ProgramLimits { terminals: number; scrollback: number; stopGraceMs: number; pieceBytes: number; drawIntervalMs: number }
 
@@ -21,14 +27,19 @@ export const integer = (value: unknown, min: number, max: number): value is numb
 export const line = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= max && value === value.trim() && !/[\p{Cc}\p{Cf}]/u.test(value);
 
+export function isProgramMinimum(value: unknown): value is TerminalSize {
+  return fields(value, ['cols', 'rows']) && integer(value.cols, 1, MAX_TERMINAL_COLS)
+    && integer(value.rows, 1, MAX_TERMINAL_ROWS);
+}
+
 export function parseProgramRegister(value: unknown): Program {
   if (!Array.isArray(value) || value.length !== 1) throw new Error('The program register must contain QG DX Cluster.');
   const row: unknown = value[0];
   const platforms = Object.keys(releaseAssets) as ProgramPlatform[];
-  if (!fields(row, ['id', 'name', 'version', 'args', 'connects', 'screenReader', 'assets'])
+  if (!fields(row, ['id', 'name', 'version', 'args', 'minimum', 'connects', 'screenReader', 'assets'])
     || row.id !== 'qg-dxc' || row.name !== 'QG DX Cluster' || row.version !== '0.7.1'
     || !Array.isArray(row.args) || row.args.length !== 1 || row.args[0] !== 'tui'
-    || !line(row.connects, 1000) || !line(row.screenReader, 1000)) {
+    || !isProgramMinimum(row.minimum) || !line(row.connects, 1000) || !line(row.screenReader, 1000)) {
     throw new Error('The QG DX Cluster program row is invalid.');
   }
   const assets = row.assets;

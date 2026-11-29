@@ -341,6 +341,12 @@ try {
   await expect(restored.getByRole('tab', { name: 'Ports' })).toHaveAttribute('aria-selected', 'true');
   await expect(restored.getByRole('slider', { name: 'Panel height' })).toHaveAttribute('aria-valuenow', layoutHeight);
   await restored.getByRole('tab', { name: 'Terminals' }).click();
+  const restoredPanel = restored.getByRole('region', { name: 'Desktop panel' });
+  const readLayout = async () => JSON.parse(await readFile(saved, 'utf8')).panel.layout;
+  const operatorLayout = { tab: 'terminals', height: Number(layoutHeight) };
+  await expect.poll(readLayout).toEqual(operatorLayout);
+  const panelHeight = () => restoredPanel.evaluate(element => element.getBoundingClientRect().height);
+  const beforeStart = await panelHeight();
   await expect(restored.getByRole('button', { name: 'Start again: My spots' })).toBeVisible();
   await expect(restored.getByRole('group', { name: 'My spots' }).locator('.xterm-rows')).not.toContainText('no sources file');
   // With a sources file, qg-dxc draws its full screen, and its screen library
@@ -354,6 +360,7 @@ try {
   }));
   await restored.getByRole('button', { name: 'Start again: My spots' }).click();
   const spots = restored.getByRole('group', { name: 'My spots' });
+  await expect.poll(panelHeight).toBeGreaterThan(beforeStart);
   await expect(spots.locator('.xterm-rows')).toContainText('Loopback test node');
   await spots.locator('.xterm-screen').click();
   await restored.keyboard.press('Enter');
@@ -361,6 +368,9 @@ try {
   await expect(spots.locator('.xterm-rows')).not.toContainText('cursor position');
   await restored.keyboard.press('q');
   await expect(restored.getByRole('complementary', { name: 'Terminal controller' })).toContainText('Exited with status');
+  expect(await readLayout()).toEqual(operatorLayout);
+  await restoredPanel.getByRole('button', { name: 'Restore panel' }).click();
+  await expect.poll(panelHeight).toBe(beforeStart);
   const reopened = restored.getByRole('complementary', { name: 'Terminal controller' });
   const add = reopened.getByRole('button', { name: 'Start Terminal test program', exact: true });
   for (let i = 0; i < 3; i++) await add.click();

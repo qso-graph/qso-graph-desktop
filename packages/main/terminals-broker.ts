@@ -24,21 +24,21 @@ interface Options {
 }
 
 const FIXTURE: ProgramInfo = {
-  id: 'terminal-test', name: 'Terminal test program', version: '1',
+  id: 'terminal-test', name: 'Terminal test program', version: '1', minimum: { cols: 2, rows: 1 },
   connects: 'This test program makes no connections.', screenReader: 'Screen readers read the test output as it appears.'
 };
 
 export function startTerminalsBroker(options: Options) {
   const log = createLogger('terminals-broker');
   const fromData = (file: string): unknown => JSON.parse(readFileSync(join(options.appDirectory, 'data', file), 'utf8'));
-  const { id, name, version, connects, screenReader } = parseProgramRegister(fromData('programs.json'));
+  const { id, name, version, minimum, connects, screenReader } = parseProgramRegister(fromData('programs.json'));
   const limits = fromData('program-limits.json');
   if (!isProgramLimits(limits)) throw new Error('Invalid program limits.');
   const policy = limits;
   const test = !app.isPackaged && process.env.QG_DESKTOP_TERMINALS_TEST === '1';
   const home = test ? process.env.QG_DESKTOP_TERMINALS_TEST_HOME ?? '' : app.getPath('home');
   if (!home) throw new Error('The program home directory could not be found.');
-  const programs: ProgramInfo[] = [{ id, name, version, connects, screenReader }, ...(test ? [FIXTURE] : [])];
+  const programs: ProgramInfo[] = [{ id, name, version, minimum, connects, screenReader }, ...(test ? [FIXTURE] : [])];
   const entries = new Map<string, TerminalEntry>(options.saved.entries.slice(0, policy.terminals)
     .map(entry => [entry.id, { ...entry, state: 'stopped', run: 0, exit: null, problem: null }]));
   const pending = new Map<string, Extract<TerminalEvent, { type: 'output' }>>();

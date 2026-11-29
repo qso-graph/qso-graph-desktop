@@ -4,6 +4,7 @@
     "name": "QG DX Cluster",
     "version": "0.7.1",
     "args": ["tui"],
+    "minimum": { "cols": 80, "rows": 24 },
     "connects": "Receives spots over Telnet from the cluster and Reverse Beacon Network nodes you list in its sources file. It sends your callsign to log in and sends no password. If you turn them on, it also connects to NOAA’s Space Weather Prediction Center and Parks on the Air over HTTPS.",
     "screenReader": "Screen readers read the terminal text as it appears.",
     "assets": {

@@ -1,30 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { Terminal } from '@xterm/xterm';
 import type { TerminalCommand } from '../terminals/terminal-contract.js';
+import { MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, type TerminalSize } from '../terminals/program-register.js';
 
-type Size = { cols: number; rows: number };
+type PrepareStart = (size: TerminalSize) => Promise<void>;
 export type TerminalSizeCommand = Extract<TerminalCommand, { type: 'start' | 'resize' }>;
 
 export function terminalSizing(id: string, screen: Pick<Terminal, 'cols' | 'rows' | 'resize' | 'refresh'>,
-  propose: () => Size | undefined, run: () => number, send: (command: TerminalSizeCommand) => void) {
-  let startRequested = false;
+  propose: () => TerminalSize | undefined, run: () => number, send: (command: TerminalSizeCommand) => void) {
+  let startRequested: PrepareStart | 'preparing' | 'ready' | undefined;
   let fitted = false;
   function report(): void {
     const generation = run();
     if (fitted && generation) send({ type: 'resize', id, run: generation, cols: screen.cols, rows: screen.rows });
   }
-  function fit(): void {
+  function measure(): TerminalSize | undefined {
     const size = propose();
     if (!size || !Number.isInteger(size.cols) || !Number.isInteger(size.rows) || size.cols < 2 || size.rows < 1) return;
-    screen.resize(Math.min(500, size.cols), Math.min(300, size.rows));
+    return { cols: Math.min(MAX_TERMINAL_COLS, size.cols), rows: Math.min(MAX_TERMINAL_ROWS, size.rows) };
+  }
+  function fit(): void {
+    const size = measure();
+    if (!size || startRequested === 'preparing') return;
+    if (typeof startRequested === 'function') {
+      const prepare = startRequested;
+      startRequested = 'preparing';
+      void prepare(size).then(() => {
+        startRequested = 'ready';
+        fit();
+      });
+      return;
+    }
+    screen.resize(size.cols, size.rows);
     screen.refresh(0, screen.rows - 1);
     fitted = true;
-    if (startRequested) {
-      startRequested = false;
+    if (startRequested === 'ready') {
+      startRequested = undefined;
       send({ type: 'start', id, cols: screen.cols, rows: screen.rows });
     } else report();
   }
-  return { fit, report, start() { startRequested = true; fit(); } };
+  return { fit, measure, report, start(prepare: PrepareStart) {
+    if (startRequested === undefined) { startRequested = prepare; fit(); }
+  } };
 }
 
 export function refuseTerminalEscapes(screen: Terminal, onWindowResize?: () => void): void {
@@ -104,5 +121,6 @@ export interface TerminalScreenPort {
   focus(): void;
   reset(): void;
   write(bytes: Uint8Array, done: () => void): void;
-  start(): void;
+  measure(): TerminalSize | undefined;
+  start(prepare: PrepareStart): void;
 }

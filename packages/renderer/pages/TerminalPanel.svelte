@@ -9,7 +9,8 @@
     type PanelLayout, type PanelTab, type TerminalBridge, type TerminalCommand, type TerminalEntry, type TerminalEvent, type TerminalView
   } from '../../terminals/terminal-contract.js';
   import TerminalScreen from './TerminalScreen.svelte';
-  import type { TerminalScreenPort } from '../terminal-display.js';
+  import { fitsTerminal, terminalPanelSizing } from '../panel-sizing.js';
+  import type { TerminalScreenPort, TerminalSizeCommand } from '../terminal-display.js';
 
   interface Props {
     bridge: TerminalBridge;
@@ -31,10 +32,13 @@
   let entries = $derived(view?.entries ?? []);
   let selected = $derived(shown.filter(id => entries.some(entry => entry.id === id)));
   let visible = $derived(selected.length ? selected : entries.slice(0, 1).map(entry => entry.id));
-  let maximized = $state(false);
+  let manuallyMaximized = $state(false);
+  let growth = $state<number | 'maximized'>();
+  let maximized = $derived(manuallyMaximized || growth === 'maximized');
   let draftHeight = $state<number>();
   let panel: HTMLElement;
-  let height = $derived(draftHeight ?? layout.height);
+  let sizeButton: HTMLButtonElement;
+  let height = $derived(draftHeight ?? (typeof growth === 'number' ? growth : layout.height));
   let closeQuestion = $state<TerminalEntry>();
   let editing = $state<string>();
   let name = $state('');
@@ -42,6 +46,8 @@
   let drag: { y: number; height: number } | undefined;
   const screens = new SvelteMap<string, TerminalScreenPort>();
   const startsAwaitingMount = new SvelteSet<string>();
+  const needsRoom = new SvelteSet<string>();
+  const panelSizing = terminalPanelSizing(next => { growth = next; }, saveHeight);
   type Output = Extract<TerminalEvent, { type: 'output' }>;
   const waiting = new SvelteMap<string, Output>();
   const painting = new SvelteMap<string, Output>();
@@ -120,20 +126,47 @@
   function screenReady(id: string, screen: TerminalScreenPort | null): void {
     if (screen) {
       screens.set(id, screen);
-      if (startsAwaitingMount.delete(id)) screen.start();
+      if (startsAwaitingMount.delete(id)) startScreen(id, screen);
       redraw(id);
     } else {
       startsAwaitingMount.delete(id); screens.delete(id); waiting.delete(id); painting.delete(id); lastPainted.delete(id);
+      needsRoom.delete(id);
     }
   }
 
   const control = (command: TerminalCommand) => { void bridge.request(command).catch(() => undefined); };
 
+  function startScreen(id: string, screen: TerminalScreenPort): void {
+    const entry = entries.find(entry => entry.id === id);
+    const program = view?.programs.find(program => program.id === entry?.program);
+    if (!program) return;
+    screen.start(size => {
+      const measure = async () => { await tick(); return screen.measure(); };
+      return panelSizing.grow({
+        size, minimum: program.minimum, maximized,
+        height: Math.floor(panel.getBoundingClientRect().height),
+        heightLimit: panel.parentElement?.clientHeight ?? MAX_PANEL_HEIGHT,
+        showAlone: visible.length > 1 ? () => { shown = [id]; return measure(); } : undefined,
+        measure
+      });
+    });
+  }
+
+  function sendSize(entry: TerminalEntry, command: TerminalSizeCommand): void {
+    const program = view?.programs.find(program => program.id === entry.program);
+    if (program && fitsTerminal(command, program.minimum)) needsRoom.delete(entry.id);
+    if (command.type === 'start') {
+      if (program && !fitsTerminal(command, program.minimum)) needsRoom.add(entry.id);
+      void request(command).then(reply => { if (reply) screens.get(entry.id)?.focus(); });
+    } else control(command);
+  }
+
   async function start(id: string): Promise<void> {
     message = '';
+    if (!visible.includes(id)) shown = [id];
     await tick();
     const screen = screens.get(id);
-    if (screen) screen.start();
+    if (screen) startScreen(id, screen);
     else if (mounted && entries.some(entry => entry.id === id)) startsAwaitingMount.add(id);
   }
 
@@ -228,7 +261,7 @@
   function endDrag(): void {
     if (!drag) return;
     drag = undefined;
-    if (draftHeight !== undefined) void saveHeight(draftHeight);
+    if (draftHeight !== undefined) void panelSizing.resize(draftHeight);
   }
 
   function resizeWithKeys(event: KeyboardEvent): void {
@@ -239,7 +272,11 @@
     }[event.key];
     if (!step) return;
     event.preventDefault();
-    void saveHeight(fitHeight(panel.clientHeight + step));
+    void panelSizing.resize(fitHeight(panel.clientHeight + step));
+  }
+  function restorePanel(): void {
+    manuallyMaximized = false;
+    panelSizing.restore();
   }
   const problems = $derived((integrations?.adapters ?? []).flatMap(adapter =>
     Object.entries(adapter.dropped).filter(([, count]) => count > 0).map(([reason, count]) => ({ adapter, reason, count }))));
@@ -251,7 +288,7 @@
 <section id="desktop-panel" aria-label="Desktop panel" class:maximized hidden={!open} bind:this={panel}
   style:--panel-height={`${height}px`}>
   <div class="resize-handle" role="slider" aria-label="Panel height" aria-orientation="vertical"
-    aria-valuemin={MIN_PANEL_HEIGHT} aria-valuemax={MAX_PANEL_HEIGHT} aria-valuenow={height}
+    aria-valuemin={MIN_PANEL_HEIGHT} aria-valuemax={Math.max(MAX_PANEL_HEIGHT, height)} aria-valuenow={height}
     tabindex={maximized ? -1 : 0}
     onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag}
     onkeydown={resizeWithKeys}></div>
@@ -263,7 +300,11 @@
           onclick={() => chooseTab(item)} onkeydown={tabKeys}>{labels[item]}</button>
       {/each}
     </div>
-    <button type="button" aria-controls="desktop-panel" onclick={() => { maximized = !maximized; }}>{maximized ? 'Restore panel' : 'Maximize panel'}</button>
+    <button type="button" aria-controls="desktop-panel" bind:this={sizeButton}
+      onclick={() => { if (maximized) restorePanel(); else manuallyMaximized = true; }}>{maximized ? 'Restore panel' : 'Maximize panel'}</button>
+    {#if !maximized && growth !== undefined}
+      <button type="button" aria-controls="desktop-panel" onclick={() => { restorePanel(); sizeButton.focus(); }}>Restore panel</button>
+    {/if}
     <button type="button" onclick={onClose}>Hide panel</button>
   </div>
   {#if message}<p class="panel-message" role="status">{message}</p>{/if}
@@ -276,10 +317,7 @@
             running={entry.state === 'running'} screenReader={view.screenReader} scrollback={view.limits.scrollback}
             {theme} onReady={screen => screenReady(entry.id, screen)}
             onInput={bytes => { if (view && bytes.byteLength <= view.limits.pieceBytes) control({ type: 'input', id: entry.id, run: entry.run, bytes }); }}
-            onSize={command => {
-              if (command.type === 'start') void request(command).then(reply => { if (reply) screens.get(entry.id)?.focus(); });
-              else control(command);
-            }} />
+            onSize={command => sendSize(entry, command)} />
         {/if}
       {:else}
         <div class="empty">
@@ -304,6 +342,9 @@
               <span>{summary(entry)}</span>
             </div>
             {#if program && program.name !== entry.name}<p class="program-name">{program.name}</p>{/if}
+            {#if program && needsRoom.has(entry.id)}
+              <p role="status">Enlarge the window: {program.name} needs {program.minimum.cols} × {program.minimum.rows}</p>
+            {/if}
             {#if editing === entry.id}
               <form onsubmit={event => rename(event, entry)}>
                 <label>Terminal name <input maxlength="60" bind:value={name} /></label>
@@ -317,7 +358,7 @@
                 {/if}
                 <button type="button" aria-label="Rename {entry.name}" onclick={() => { editing = entry.id; name = entry.name; }}>Rename</button>
                 {#if entry.state === 'stopped'}
-                  <button type="button" aria-label="Start again: {entry.name}" onclick={() => { choose(entry, false); void start(entry.id); }}>Start again</button>
+                  <button type="button" aria-label="Start again: {entry.name}" onclick={() => start(entry.id)}>Start again</button>
                 {/if}
                 <button type="button" aria-label="Close {entry.name}" disabled={entry.state === 'stopping'} onclick={() => close(entry)}>Close</button>
               </div>

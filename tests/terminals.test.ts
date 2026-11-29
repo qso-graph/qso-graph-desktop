@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { Terminal } from '@xterm/xterm';
 import { describe, expect, it, vi } from 'vitest';
+import { fitsTerminal, terminalPanelSizing } from '../packages/renderer/panel-sizing.js';
 import { refuseTerminalEscapes, terminalSizing } from '../packages/renderer/terminal-display.js';
 import { isProgramLimits, parseProgramRegister } from '../packages/terminals/program-register.js';
 import {
@@ -19,12 +20,30 @@ describe('the closed programs register', () => {
     expect(row.id).toBe('qg-dxc');
     expect(row.version).toBe('0.7.1');
     expect(row.args).toEqual(['tui']);
+    expect(row.minimum).toEqual({ cols: 80, rows: 24 });
     expect(Object.keys(row.assets)).toEqual(['linux-arm64', 'linux-x64', 'mac-arm64', 'win-x64']);
     for (const value of [
       [], [row, row], [{ ...row, file: '/tmp/qg-dxc' }], [{ ...row, args: ['tui', '--call', 'Q9XYZ'] }],
       [{ ...row, assets: { ...row.assets, 'win-arm64': row.assets['win-x64'] } }],
       [{ ...row, assets: { ...row.assets, 'linux-x64': { ...row.assets['linux-x64'], file: '../qg-dxc' } } }]
     ]) expect(() => parseProgramRegister(value)).toThrow();
+  });
+
+  it('requires exactly two positive, bounded integer dimensions', () => {
+    const row = parseProgramRegister(json('data/programs.json'));
+    const { minimum, ...missing } = row;
+    expect(() => parseProgramRegister([missing])).toThrow('The QG DX Cluster program row is invalid.');
+    for (const value of [null, [], {}, { cols: 80 }, { rows: 24 }, { ...minimum, pixels: 800 }]) {
+      expect(() => parseProgramRegister([{ ...row, minimum: value }])).toThrow('The QG DX Cluster program row is invalid.');
+    }
+    for (const [key, max] of [['cols', 500], ['rows', 300]] as const) {
+      for (const value of [1, max]) {
+        expect(parseProgramRegister([{ ...row, minimum: { ...minimum, [key]: value } }]).minimum[key]).toBe(value);
+      }
+      for (const value of [-1, 0, 1.5, max + 1, '24', Infinity]) {
+        expect(() => parseProgramRegister([{ ...row, minimum: { ...minimum, [key]: value } }])).toThrow();
+      }
+    }
   });
 
   it('checks the limits and refuses an unbounded queue or an unbounded stop', () => {
@@ -67,22 +86,100 @@ describe('terminal and settings boundaries', () => {
     expect(isPanelSettings({ ...settings, entries: [settings.entries[0], settings.entries[0]] })).toBe(false);
     expect(validateSettingsCommand({ type: 'write', key: 'panel', value: settings })).toBe(false);
   });
+
+  it('requires the program minimum in a renderer view', () => {
+    const { id, name, version, minimum, connects, screenReader } = parseProgramRegister(json('data/programs.json'));
+    const info = { id, name, version, connects, screenReader };
+    const view = { ...DEFAULT_PANEL, revision: 0, limits: json('data/program-limits.json'), screenReader: false };
+    const receives = (program: unknown) => isTerminalEvent({ type: 'view', view: { ...view, programs: [program] } });
+    expect(receives({ ...info, minimum })).toBe(true);
+    expect(receives(info)).toBe(false);
+    expect(receives({ ...info, minimum: { cols: 501, rows: 24 } })).toBe(false);
+  });
+});
+
+describe('program panel growth', () => {
+  function panel({ height = 300, heightLimit = 650, maxHeight = 725, cols = 91, split = false } = {}) {
+    const minimum = { cols: 80, rows: 24 };
+    let saved = height;
+    let growth: number | 'maximized' | undefined;
+    const displayedHeight = () => growth === 'maximized' ? maxHeight : Math.min(growth ?? saved, heightLimit);
+    const grid = () => ({ cols: split ? Math.floor(cols / 2) : cols, rows: Math.floor((displayedHeight() - 40) / 16) });
+    const measure = async () => grid();
+    const showAlone = vi.fn(async () => { split = false; return grid(); });
+    const save = vi.fn(async (next: number) => { saved = next; });
+    const sizing = terminalPanelSizing(next => { growth = next; }, save);
+    return { grid, minimum, displayedHeight, save, showAlone, savedHeight: () => saved,
+      grow: () => sizing.grow({ size: grid(), minimum, height: displayedHeight(), heightLimit,
+        maximized: growth === 'maximized', showAlone: split ? showAlone : undefined, measure }),
+      restore: sizing.restore, resize: sizing.resize };
+  }
+
+  it('keeps the current height and split when the starting terminal already fits', async () => {
+    const view = panel({ height: 460, cols: 180, split: true });
+    await view.grow();
+    expect(view.displayedHeight()).toBe(460);
+    expect(view.grid()).toEqual({ cols: 90, rows: 26 });
+    expect(view.showAlone).not.toHaveBeenCalled();
+  });
+
+  it('grows to the first pixel that fits the minimum rows', async () => {
+    const view = panel();
+    await view.grow();
+    expect(view.displayedHeight()).toBe(424);
+    expect(view.grid()).toEqual({ cols: 91, rows: 24 });
+  });
+
+  it.each([{ heightLimit: 400, maxHeight: 500 }, { heightLimit: 350, maxHeight: 410 }, { cols: 79, maxHeight: 725 }])(
+    'caps growth at the maximized height with %o', async options => {
+      const view = panel(options);
+      await view.grow();
+      expect(view.displayedHeight()).toBe(options.maxHeight);
+      expect(fitsTerminal(view.grid(), view.minimum)).toBe(options.maxHeight === 500);
+    }
+  );
+
+  it.each([300, 460])('shows the starting terminal alone when the split is too narrow at %i pixels', async height => {
+    const view = panel({ height, split: true });
+    await view.grow();
+    expect(view.showAlone).toHaveBeenCalledTimes(1);
+    expect(view.grid().cols).toBe(91);
+    expect(view.displayedHeight()).toBe(Math.max(height, 424));
+  });
+
+  it('keeps the saved height through growth and restore, and saves a manual resize', async () => {
+    const view = panel();
+    await view.grow();
+    expect(view.save).not.toHaveBeenCalled();
+    expect(view.savedHeight()).toBe(300);
+    view.restore();
+    expect(view.displayedHeight()).toBe(300);
+    await view.grow();
+    await view.resize(390);
+    expect(view.save.mock.calls).toEqual([[390]]);
+    expect(view.savedHeight()).toBe(390);
+    expect(view.displayedHeight()).toBe(390);
+  });
 });
 
 describe('terminal geometry', () => {
-  it('waits for a measurable fit to start and sends every fitted grid to the current run', () => {
+  it('waits for a measurable fit and starts at the grid after growth', async () => {
     const screen = new Terminal();
     const send = vi.fn();
     let proposed: { cols: number; rows: number } | undefined;
     let run = 0;
     const sizing = terminalSizing(id, screen, () => proposed, () => run, send);
     try {
-      sizing.start();
+      const prepare = vi.fn(async () => { proposed = { cols: 93, rows: 24 }; });
+      sizing.start(prepare);
       expect(send).not.toHaveBeenCalled();
       proposed = { cols: 93, rows: 13 };
       sizing.fit();
+      expect(prepare.mock.calls).toEqual([[{ cols: 93, rows: 13 }]]);
+      expect(send).not.toHaveBeenCalled();
+      await Promise.resolve();
       expect(send.mock.calls).toEqual([[{ type: 'start', id, ...proposed }]]);
-      expect([screen.cols, screen.rows]).toEqual([93, 13]);
+      expect([screen.cols, screen.rows]).toEqual([93, 24]);
 
       proposed = { cols: 81, rows: 11 };
       sizing.fit(); // the broker has yet to assign the run

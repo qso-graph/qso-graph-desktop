@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { fields, integer, isProgramLimits, line, type ProgramInfo, type ProgramLimits } from './program-register.js';
+import {
+  fields, integer, isProgramLimits, isProgramMinimum, line, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS,
+  type ProgramInfo, type ProgramLimits, type TerminalSize
+} from './program-register.js';
 
 export const TERMINAL_CHANNEL = 'terminals:request';
 export const TERMINAL_EVENT = 'terminals:event';
@@ -29,10 +32,9 @@ export interface TerminalView extends PanelSettings {
   screenReader: boolean;
 }
 
-interface Size { cols: number; rows: number }
 interface Run { id: string; run: number }
 interface Output extends Run { type: 'output'; seq: number; bytes: Uint8Array }
-type Control = { type: 'input'; bytes: Uint8Array } | ({ type: 'resize' } & Size)
+type Control = { type: 'input'; bytes: Uint8Array } | ({ type: 'resize' } & TerminalSize)
   | { type: 'ack'; seq: number };
 export type TerminalCommand = { type: 'view' }
   | { type: 'layout'; layout: PanelLayout }
@@ -40,12 +42,12 @@ export type TerminalCommand = { type: 'view' }
   | { type: 'rename'; id: string; name: string }
   | { type: 'close'; id: string }
   | { type: 'stop'; id: string; close: boolean }
-  | ({ type: 'start'; id: string } & Size)
+  | ({ type: 'start'; id: string } & TerminalSize)
   | (Control & Run);
 export type TerminalEvent = { type: 'view'; view: TerminalView } | Output;
 export type TerminalReply = { ok: true; view: TerminalView; created: string | null } | { ok: false; error: string };
 
-export type ToTerminals = ({ type: 'start'; program: ProgramInfo['id'] } & Size & Run)
+export type ToTerminals = ({ type: 'start'; program: ProgramInfo['id'] } & TerminalSize & Run)
   | ({ type: 'stop' } & Run) | (Control & Run) | { type: 'shutdown' };
 export type FromTerminals = Output | { type: 'closed' }
   | ({ type: 'started'; pid: number } & Run)
@@ -58,7 +60,8 @@ const isProgram = (value: unknown): value is ProgramInfo['id'] => value === 'qg-
 const isCount = (value: unknown) => integer(value, 1, Number.MAX_SAFE_INTEGER);
 const isName = (value: unknown) => line(value, 60);
 const isTab = (value: unknown) => TABS.some(tab => tab === value);
-const isSize = (value: Record<string, unknown>) => integer(value.cols, 2, 500) && integer(value.rows, 1, 300);
+const isSize = (value: Record<string, unknown>) => integer(value.cols, 2, MAX_TERMINAL_COLS)
+  && integer(value.rows, 1, MAX_TERMINAL_ROWS);
 const isRun = (value: Record<string, unknown>) => isId(value.id) && isCount(value.run);
 const isBytes = (value: unknown) => value instanceof Uint8Array && integer(value.byteLength, 1, MAX_PIECE);
 const isOutput = (value: Record<string, unknown>) => fields(value, ['type', 'id', 'run', 'seq', 'bytes'])
@@ -94,8 +97,9 @@ function isEntry(value: unknown): value is TerminalEntry {
 }
 
 function isInfo(value: unknown): value is ProgramInfo {
-  return fields(value, ['id', 'name', 'version', 'connects', 'screenReader']) && isProgram(value.id)
-    && isName(value.name) && line(value.version, 20) && line(value.connects, 1000) && line(value.screenReader, 1000);
+  return fields(value, ['id', 'name', 'version', 'minimum', 'connects', 'screenReader']) && isProgram(value.id)
+    && isName(value.name) && line(value.version, 20) && isProgramMinimum(value.minimum)
+    && line(value.connects, 1000) && line(value.screenReader, 1000);
 }
 
 function isView(value: unknown): value is TerminalView {

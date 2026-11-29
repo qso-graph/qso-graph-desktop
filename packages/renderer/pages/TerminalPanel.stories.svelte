@@ -5,7 +5,7 @@
   import type { TerminalBridge, TerminalEntry, TerminalView } from '../../terminals/terminal-contract.js';
 
   const { Story } = defineMeta({ title: 'Shell/Terminal panel', component: TerminalPanel });
-  const program = { id: 'qg-dxc' as const, name: 'QG DX Cluster', version: '0.7.0',
+  const program = { id: 'qg-dxc' as const, name: 'QG DX Cluster', version: '0.7.1', minimum: { cols: 80, rows: 24 },
     connects: 'Receives spots from the cluster and Reverse Beacon Network nodes in your sources file.',
     screenReader: 'Screen readers read the terminal text as it appears.' };
   const entry: TerminalEntry = { id: 'a0000000-0000-4000-8000-000000000000', program: program.id, name: 'Sample spots',
