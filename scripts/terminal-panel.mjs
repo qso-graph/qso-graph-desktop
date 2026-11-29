@@ -343,6 +343,24 @@ try {
   await restored.getByRole('tab', { name: 'Terminals' }).click();
   await expect(restored.getByRole('button', { name: 'Start again: My spots' })).toBeVisible();
   await expect(restored.getByRole('group', { name: 'My spots' }).locator('.xterm-rows')).not.toContainText('no sources file');
+  // With a sources file, qg-dxc draws its full screen, and its screen library
+  // asks the terminal for the cursor position first: an unanswered query
+  // ended it with "The cursor position could not be read". The node is a
+  // loopback port nothing listens on, so nothing leaves this computer.
+  await mkdir(join(home, 'qso-graph'), { recursive: true });
+  await writeFile(join(home, 'qso-graph', 'dxcluster-sources.json'), JSON.stringify({
+    version: 1, call: 'Q1ABC',
+    sources: [{ name: 'Loopback test node', node: '127.0.0.1:9', selected: true }]
+  }));
+  await restored.getByRole('button', { name: 'Start again: My spots' }).click();
+  const spots = restored.getByRole('group', { name: 'My spots' });
+  await expect(spots.locator('.xterm-rows')).toContainText('Loopback test node');
+  await spots.locator('.xterm-screen').click();
+  await restored.keyboard.press('Enter');
+  await expect(spots.locator('.xterm-rows')).toContainText('QG DX Cluster');
+  await expect(spots.locator('.xterm-rows')).not.toContainText('cursor position');
+  await restored.keyboard.press('q');
+  await expect(restored.getByRole('complementary', { name: 'Terminal controller' })).toContainText('Exited with status');
   const reopened = restored.getByRole('complementary', { name: 'Terminal controller' });
   const add = reopened.getByRole('button', { name: 'Start Terminal test program', exact: true });
   for (let i = 0; i < 3; i++) await add.click();

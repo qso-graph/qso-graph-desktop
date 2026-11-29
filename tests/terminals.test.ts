@@ -136,6 +136,21 @@ describe('xterm display-only escape handling', () => {
     } finally { screen.dispose(); }
   });
 
+  it('answers the queries a screen library asks at start, to the program only', async () => {
+    const screen = new Terminal({ allowProposedApi: true });
+    const data = vi.fn();
+    screen.onData(data);
+    refuseTerminalEscapes(screen);
+    const write = (part: string) => new Promise<void>(done => screen.write(part, done));
+    try {
+      await write('QG\x1b[6n\x1b[5n\x1b[c');
+      const replies = data.mock.calls.map(([reply]) => reply).join('');
+      expect(replies).toContain('\x1b[1;3R');
+      expect(replies).toContain('\x1b[0n');
+      expect(replies).toMatch(/\x1b\[\?[\d;]+c/);
+    } finally { screen.dispose(); }
+  });
+
   it('consumes OSC 8, OSC 52 and both title commands before other parser handlers', async () => {
     const screen = new Terminal({ allowProposedApi: true });
     const fallback = vi.fn(() => true);
@@ -151,7 +166,8 @@ describe('xterm display-only escape handling', () => {
       await write('ple.invalid/\x07QG sample link\x1b]8;;\x07\x1b]52;c;dGVzdA==\x07\x1b[8;120;240t\x1b[6n');
       expect(fallback, 'OSC 8 must not reach a link handler').not.toHaveBeenCalled();
       expect(title).not.toHaveBeenCalled();
-      expect(data).not.toHaveBeenCalled();
+      // The cursor-position query alone is answered, to the program.
+      expect(data.mock.calls.map(([reply]) => reply)).toEqual(['\x1b[1;15R']);
       expect(screen.buffer.active.getLine(0)?.translateToString(true)).toBe('QG sample link');
       expect(screen.rows).toBe(24);
     } finally { screen.dispose(); }

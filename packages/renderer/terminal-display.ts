@@ -33,11 +33,11 @@ export function refuseTerminalEscapes(screen: Terminal, onWindowResize?: () => v
   // Title, links, clipboard, and palette commands (including color queries).
   // The parser handles BEL, ST and sequences split across IPC messages.
   for (const osc of [0, 1, 2, 4, 8, 10, 11, 12, 52, 104, 110, 111, 112]) parser.registerOscHandler(osc, refuse);
-  for (const id of [
-    { final: 'c' }, { prefix: '>', final: 'c' },
-    { final: 'n' }, { prefix: '?', final: 'n' }, { intermediates: '$', final: 'p' },
-    { prefix: '?', intermediates: '$', final: 'p' }
-  ]) parser.registerCsiHandler(id, refuse);
+  // Queries a program asks about its own terminal (cursor position, device
+  // status and attributes, mode reports) are answered as any terminal answers
+  // them: the reply goes to that program alone and has no other effect. A
+  // screen library waits for them at start; refused, `qg-dxc` timed out with
+  // "The cursor position could not be read within a normal duration".
   parser.registerCsiHandler({ final: 't' }, values => {
     if (values[0] === 8 && (values[1] !== screen.rows || values[2] !== screen.cols)) onWindowResize?.();
     return true;
