@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { WebglAddon } from '@xterm/addon-webgl';
 import type { Terminal } from '@xterm/xterm';
 import type { TerminalCommand } from '../terminals/terminal-contract.js';
 import { MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, type TerminalSize } from '../terminals/program-register.js';
@@ -79,16 +80,18 @@ function setTerminalAttribute(this: HTMLElement, name: string, value: string): v
 export function openTerminal(terminal: Terminal, host: HTMLElement): () => void {
   const document = host.ownerDocument;
   const sheets = new Set<CSSStyleSheet>();
-  const original = document.createElement;
-  const descriptor = Object.getOwnPropertyDescriptor(document, 'createElement');
-  const nativeCreate = original.bind(document);
   function create(tag: string, options?: ElementCreationOptions): HTMLElement {
-    const element = nativeCreate(tag === 'style' ? 'template' : tag, options);
+    const element = document.createElement(tag === 'style' ? 'template' : tag, options);
     if (tag === 'style') {
       const sheet = new CSSStyleSheet();
       sheets.add(sheet);
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
       Object.defineProperty(element, 'textContent', { set: (css: string) => sheet.replaceSync(css) });
+      Object.defineProperty(element, 'remove', { value: () => {
+        element.parentNode?.removeChild(element);
+        sheets.delete(sheet);
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(active => active !== sheet);
+      } });
     } else if (tag === 'span') {
       Object.defineProperty(element, 'setAttribute', { value: setTerminalAttribute });
     }
@@ -101,18 +104,19 @@ export function openTerminal(terminal: Terminal, host: HTMLElement): () => void 
       return typeof value === 'function' ? value.bind(target) as unknown : value;
     }
   });
-  // The viewport uses the original window document while open() creates it.
-  // Restrict that override to this synchronous call.
-  Object.defineProperty(document, 'createElement', { configurable: true, value: create });
   function dispose(): void {
-    terminal.dispose();
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => !sheets.has(sheet));
+    try { terminal.dispose(); }
+    finally { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => !sheets.has(sheet)); }
   }
   try { terminal.open(host); }
   catch (error) { dispose(); throw error; }
-  finally {
-    if (descriptor) Object.defineProperty(document, 'createElement', descriptor);
-    else Reflect.deleteProperty(document, 'createElement');
+  const webgl = new WebglAddon();
+  try {
+    terminal.loadAddon(webgl);
+    webgl.onContextLoss(() => webgl.dispose());
+  } catch {
+    // xterm keeps its DOM renderer when WebGL initialization fails.
+    webgl.dispose();
   }
   return dispose;
 }

@@ -368,13 +368,13 @@ jobs:
       - name: Windows build tools for the FIPS module
         if: runner.os == 'Windows'
         run: choco install -y --no-progress nasm ninja
-      # A display, a Secret Service, and user namespaces for Chromium's
-      # sandbox, which Ubuntu 24.04 restricts by default. The sandbox stays on.
+      # A display, a software Vulkan driver for the terminal color check, a
+      # Secret Service, and user namespaces for Chromium's sandbox.
       - name: Linux display and keyring
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q xvfb gnome-keyring dbus-x11 libsecret-tools lsof openbox
+          sudo apt-get install -y -q xvfb mesa-vulkan-drivers gnome-keyring dbus-x11 libsecret-tools lsof openbox
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The Linux credential core, built against glibc 2.28 in a manylinux_2_28
       # container, so the packages load on Pi OS, Debian 10+, Ubuntu 20.04+ and

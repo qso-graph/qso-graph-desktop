@@ -20,6 +20,33 @@ import { readFileSync } from 'node:fs';
 // imported, so package.json does not end up in the renderer's bundle.
 const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
+// xterm.js 6.0.0 bypasses documentOverride in DomRenderer's row factory and
+// in CoreBrowserTerminal's browser service. Route both through the override
+// so rows and the viewport use the terminal's CSP-compatible DOM methods.
+function xtermDocumentOverride() {
+  let patched = false;
+  return {
+    name: 'qg-xterm-document-override',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.endsWith('/@xterm/xterm/lib/xterm.mjs')) return;
+      const replacements = [
+        ['this._rowFactory=u.createInstance(Vt,document)', 'this._rowFactory=u.createInstance(Vt,this._document)'],
+        ['this._document??typeof window<"u"?window.document:null', 'this._document??(typeof window<"u"?window.document:null)']
+      ];
+      for (const [original, replacement] of replacements) {
+        if (code.split(original).length !== 2) this.error('Recheck the xterm.js document override against the pinned source.');
+        code = code.replace(original, replacement);
+      }
+      patched = true;
+      return { code, map: null };
+    },
+    buildEnd(error) {
+      if (!error && !patched) this.error('The xterm.js document override did not run.');
+    }
+  };
+}
+
 export default defineConfig({
   define: {
     __QG_VERSION__: JSON.stringify(version),
@@ -31,7 +58,8 @@ export default defineConfig({
   // the gallery reads svelte.config.js from the repository root, so without
   // this the two compile components differently and the warning is the only
   // sign of it.
-  plugins: [svelte({ configFile: fileURLToPath(new URL('./svelte.config.js', import.meta.url)) })],
+  plugins: [xtermDocumentOverride(), svelte({ configFile: fileURLToPath(new URL('./svelte.config.js', import.meta.url)) })],
+  optimizeDeps: { exclude: ['@xterm/xterm'] },
   build: {
     outDir: '../../dist/renderer',
     emptyOutDir: true,

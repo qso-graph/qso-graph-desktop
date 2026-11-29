@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { cargoPath, rustcPath } from './cargo-path.mjs';
 import { assertNoVisibleWindow } from './no-visible-window.mjs';
+import { expectDomColors, expectWebglColors, loseWebglContext, preserveWebglPixels } from './terminal-colors.mjs';
 import { listProcesses } from './platform-process.mjs';
 import { readRunRecord } from '../dist/main/process-run.js';
 import { sameProcess, systemProcessTable } from '../dist/main/process-platform.js';
@@ -48,8 +49,14 @@ async function fixtureIdentity() {
 }
 const exists = identity => table.read().some(row => sameProcess(row, identity));
 
-async function launch() {
-  app = await electron.launch({ executablePath, args: ['.'], cwd, timeout: 30_000, env: {
+async function launch(webgl = false) {
+  // The original panel checks observe DOM rows. Exercise that path with
+  // WebGL unavailable. Use Mesa's Vulkan driver on Linux test runners,
+  // which have no hardware GPU, for the canvas and context-loss checks.
+  const args = webgl
+    ? (linux ? ['--use-gl=angle', '--use-angle=vulkan', '--ignore-gpu-blocklist'] : [])
+    : ['--disable-webgl'];
+  app = await electron.launch({ executablePath, args: [...args, '.'], cwd, timeout: 30_000, env: {
     ...process.env, LANG: 'C', LC_ALL: 'C', QG_DESKTOP_TERMINAL_REPORT: diagnostics, QG_DESKTOP_TERMINALS_TEST: '1', QG_DESKTOP_TERMINALS_TEST_HOME: home, QG_DESKTOP_EXTENSION_DIRS: '', QG_DESKTOP_TERMINAL_SENTINEL: 'not-for-the-program',
     QG_DESKTOP_PROFILE_DIR: profile, QG_DESKTOP_USER_DATA_DIR: userData, QG_DESKTOP_LOG_DIR: join(directory, 'logs'),
     HOME: home, XDG_CONFIG_HOME: home,
@@ -72,12 +79,37 @@ function renderedGrid(rows) {
   });
 }
 
+async function drawColors(keys) {
+  await expect(keys).toBeEditable();
+  await keys.focus();
+  await keys.pressSequentially('colors');
+  await keys.press('Enter');
+}
+
 const gridText = ({ cols, rows }) => `${cols}x${rows}`;
 
 async function appearanceSwitch(page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'General', exact: true }).click();
   return page.getByRole('region', { name: 'Appearance' }).getByRole('switch', { name: 'Screen reader support' });
+}
+
+async function checkAcceleratedColors() {
+  const page = await launch(true);
+  await preserveWebglPixels(page);
+  await page.getByRole('button', { name: 'Show panel', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Desktop panel' });
+  await panel.getByRole('tab', { name: 'Terminals' }).click();
+  await panel.getByRole('button', { name: 'Start Terminal test program', exact: true }).click();
+  const screen = panel.getByRole('group', { name: 'Terminal test program' });
+  await drawColors(screen.locator('textarea.xterm-helper-textarea'));
+  await expectWebglColors(screen);
+  const accessible = screen.locator('.xterm-accessibility-tree');
+  const screenReader = linux || await accessible.count() > 0;
+  if (screenReader) await expect(accessible).toContainText('HHHH MMMM EEEE WWWW');
+  await loseWebglContext(screen);
+  await expectDomColors(screen);
+  if (screenReader) await expect(accessible).toContainText('HHHH MMMM EEEE WWWW');
 }
 
 async function flood(screen, keys, rows) {
@@ -272,6 +304,8 @@ try {
     await panel.getByRole('button', { name: 'Restore panel' }).click();
     await expect.poll(() => renderedGrid(rows)).toEqual(initial);
   }
+  await drawColors(keys);
+  await expectDomColors(screen);
   if (linux) {
     await expect(screen.locator('.xterm-accessibility')).toHaveCount(0);
     await contestRate(rows, keys);
@@ -382,6 +416,9 @@ try {
   await expect(closeFixture).toHaveCount(2);
   await expect(add).toBeEnabled();
   await app.close();
+
+  await checkAcceleratedColors();
+  await app.close();
   app = undefined;
   const trace = (await readFile(traceFile, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
   for (const type of ['start', 'resize', 'started', 'output', 'ack', 'exit']) expect(trace.some(event => event.type === type)).toBe(true);
@@ -404,4 +441,4 @@ try {
   await rm(directory, { recursive: true, force: true });
 }
 await rm(diagnostics, { recursive: true });
-console.log('Terminal panel: layout, keyboard, bounds, display refusals, fixture and bundled QG DX Cluster verified.');
+console.log('Terminal panel: layout, keyboard, bounds, display refusals, WebGL and DOM colors, fixture and bundled QG DX Cluster verified.');

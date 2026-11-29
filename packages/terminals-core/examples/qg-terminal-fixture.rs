@@ -153,6 +153,13 @@ fn run() -> io::Result<()> {
     out.flush()?;
     for line in io::stdin().lock().lines() {
         match line?.trim() {
+            "colors" => {
+                write!(
+                    out,
+                    "\x1b[2J\x1b[H\x1b[4mHHHH \x1b[38;2;201;125;245mMMMM \x1b[38;5;51mEEEE \x1b[33mWWWW\x1b[0m\r\n"
+                )?;
+                out.flush()?;
+            }
             "flood" => {
                 for row in 0..6000 {
                     writeln!(out, "QG flood {row:04} -------------------------------")?;
