@@ -42,7 +42,7 @@ export const SUITE_TIMEOUT_MS = {
   storybook: 900_000,             // a 600s build wait
   'packaged-launch': 720_000,     // 495s
   'connection-capture': 360_000,  // 210s, with the reference data loaded as an operator does
-  'terminal-panel': 240_000,
+  'terminal-panel': 480_000,      // ~2 min to build the test program on Windows, then four launches and the colour checks
   'integrations-sim': 720_000,    // 540s of waits, the first fetch of the simulator among them
   'electron-audit': 480_000,      // a single 300s wait
   // An npm script, so its waits are not in a scripts/ file to read. Packaging
