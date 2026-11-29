@@ -14,12 +14,13 @@
     screenReader: boolean;
     scrollback: number;
     testMode: boolean;
+    webgl: boolean;
     theme: 'light' | 'dark';
     onReady(screen: TerminalScreenPort | null): void;
     onInput(bytes: Uint8Array): void;
     onSize(command: TerminalSizeCommand): void;
   }
-  const { id, run, name, visible, running, screenReader, scrollback, testMode, theme, onReady, onInput, onSize }: Props = $props();
+  const { id, run, name, visible, running, screenReader, scrollback, testMode, webgl, theme, onReady, onInput, onSize }: Props = $props();
   let host: HTMLDivElement;
   let terminal = $state.raw<Terminal>();
   let sizing: ReturnType<typeof terminalSizing>;
@@ -39,7 +40,7 @@
     // it the panel's own size once per output piece, even on a hidden tab.
     let restoreSize = false;
     refuseTerminalEscapes(screen, window.callsigns?.platform === 'win32' ? () => { restoreSize = true; } : undefined);
-    const dispose = openTerminal(screen, host);
+    const dispose = openTerminal(screen, host, webgl);
     if (testMode) {
       Object.defineProperty(host, 'qgTerminalVisibleText', { value: () => {
         const buffer = screen.buffer.active;

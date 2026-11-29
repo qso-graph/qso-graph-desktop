@@ -77,7 +77,7 @@ function setTerminalAttribute(this: HTMLElement, name: string, value: string): v
 
 // xterm's DOM renderer writes its computed styles to style elements and
 // attributes. Use CSSOM for those same styles under Desktop's style-src policy.
-export function openTerminal(terminal: Terminal, host: HTMLElement): () => void {
+export function openTerminal(terminal: Terminal, host: HTMLElement, webglWanted = true): () => void {
   const document = host.ownerDocument;
   const sheets = new Set<CSSStyleSheet>();
   function create(tag: string, options?: ElementCreationOptions): HTMLElement {
@@ -110,6 +110,7 @@ export function openTerminal(terminal: Terminal, host: HTMLElement): () => void 
   }
   try { terminal.open(host); }
   catch (error) { dispose(); throw error; }
+  if (!webglWanted) return dispose;
   const webgl = new WebglAddon();
   try {
     terminal.loadAddon(webgl);

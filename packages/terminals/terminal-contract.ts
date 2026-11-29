@@ -30,6 +30,9 @@ export interface TerminalView extends PanelSettings {
   programs: ProgramInfo[];
   limits: ProgramLimits;
   screenReader: boolean;
+  // `dom` only in an unpackaged test run that asks for it: the suites draw with
+  // the DOM renderer on every system, where a browser switch is not honoured alike.
+  renderer: 'auto' | 'dom';
 }
 
 interface Run { id: string; run: number }
@@ -103,14 +106,14 @@ function isInfo(value: unknown): value is ProgramInfo {
 }
 
 function isView(value: unknown): value is TerminalView {
-  return fields(value, ['revision', 'layout', 'entries', 'programs', 'limits', 'screenReader'])
+  return fields(value, ['revision', 'layout', 'entries', 'programs', 'limits', 'screenReader', 'renderer'])
     && integer(value.revision, 0, Number.MAX_SAFE_INTEGER) && isLayout(value.layout) && isProgramLimits(value.limits)
     && Array.isArray(value.entries) && value.entries.length <= value.limits.terminals && value.entries.every(isEntry)
     && new Set(value.entries.map(entry => entry.id)).size === value.entries.length
     && Array.isArray(value.programs) && integer(value.programs.length, 1, 2) && value.programs.every(isInfo)
     && new Set(value.programs.map(program => program.id)).size === value.programs.length
     && value.entries.every(entry => (value.programs as ProgramInfo[]).some(program => program.id === entry.program))
-    && typeof value.screenReader === 'boolean';
+    && typeof value.screenReader === 'boolean' && (value.renderer === 'auto' || value.renderer === 'dom');
 }
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);

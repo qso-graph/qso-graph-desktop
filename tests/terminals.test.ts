@@ -90,7 +90,7 @@ describe('terminal and settings boundaries', () => {
   it('requires the program minimum in a renderer view', () => {
     const { id, name, version, minimum, connects, screenReader } = parseProgramRegister(json('data/programs.json'));
     const info = { id, name, version, connects, screenReader };
-    const view = { ...DEFAULT_PANEL, revision: 0, limits: json('data/program-limits.json'), screenReader: false };
+    const view = { ...DEFAULT_PANEL, revision: 0, limits: json('data/program-limits.json'), screenReader: false, renderer: 'auto' as const };
     const receives = (program: unknown) => isTerminalEvent({ type: 'view', view: { ...view, programs: [program] } });
     expect(receives({ ...info, minimum })).toBe(true);
     expect(receives(info)).toBe(false);

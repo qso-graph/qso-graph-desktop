@@ -37,6 +37,7 @@ export function startTerminalsBroker(options: Options) {
   const policy = limits;
   const test = !app.isPackaged && process.env.QG_DESKTOP_TERMINALS_TEST === '1';
   const home = test ? process.env.QG_DESKTOP_TERMINALS_TEST_HOME ?? '' : app.getPath('home');
+  const renderer = test && process.env.QG_DESKTOP_TERMINALS_TEST_DOM === '1' ? 'dom' : 'auto';
   if (!home) throw new Error('The program home directory could not be found.');
   const programs: ProgramInfo[] = [{ id, name, version, minimum, connects, screenReader }, ...(test ? [FIXTURE] : [])];
   const entries = new Map<string, TerminalEntry>(options.saved.entries.slice(0, policy.terminals)
@@ -57,7 +58,7 @@ export function startTerminalsBroker(options: Options) {
   function view(): TerminalView {
     const screenReader = process.platform === 'linux' ? screenReaderSupport
       : app.getAccessibilitySupportFeatures().includes('screenReader');
-    return { revision, layout, programs, entries: [...entries.values()], limits: policy, screenReader };
+    return { revision, layout, programs, entries: [...entries.values()], limits: policy, screenReader, renderer };
   }
   const say = (event: TerminalEvent) => {
     if (receiver && !receiver.isDestroyed()) receiver.send(TERMINAL_EVENT, event);

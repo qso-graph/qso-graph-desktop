@@ -12,7 +12,7 @@
     state: 'stopped', run: 0, exit: { code: 0 }, problem: null };
   const bridge = (entries: TerminalEntry[]): TerminalBridge => {
     const view: TerminalView = { revision: 0, layout: { tab: 'terminals', height: 300 }, entries, programs: [program],
-      limits: { terminals: 4, scrollback: 5000, stopGraceMs: 3000, pieceBytes: 65536, drawIntervalMs: 16 }, screenReader: true };
+      limits: { terminals: 4, scrollback: 5000, stopGraceMs: 3000, pieceBytes: 65536, drawIntervalMs: 16 }, screenReader: true, renderer: 'auto' };
     return {
       request: async command => {
         if (command.type === 'layout') { view.layout = command.layout; view.revision++; }

@@ -316,7 +316,7 @@
         {#if view}
           <TerminalScreen id={entry.id} name={entry.name} visible={open && tab === 'terminals' && visible.includes(entry.id)}
             run={entry.state === 'starting' || entry.state === 'running' ? entry.run : 0}
-            running={entry.state === 'running'} screenReader={view.screenReader} scrollback={view.limits.scrollback} {testMode}
+            running={entry.state === 'running'} screenReader={view.screenReader} scrollback={view.limits.scrollback} {testMode} webgl={view.renderer !== 'dom'}
             {theme} onReady={screen => screenReady(entry.id, screen)}
             onInput={bytes => { if (view && bytes.byteLength <= view.limits.pieceBytes) control({ type: 'input', id: entry.id, run: entry.run, bytes }); }}
             onSize={command => sendSize(entry, command)} />

@@ -51,10 +51,11 @@ const exists = identity => table.read().some(row => sameProcess(row, identity));
 
 async function launch({ disableWebgl = false } = {}) {
   // Linux CI uses Mesa's Vulkan driver for WebGL without a hardware GPU.
-  const args = disableWebgl ? ['--disable-webgl']
-    : linux ? ['--use-gl=angle', '--use-angle=vulkan', '--ignore-gpu-blocklist'] : [];
+  // The DOM renderer is forced through the test-only setting, not Chromium's
+  // --disable-webgl, which macOS and Windows do not honour alike.
+  const args = linux && !disableWebgl ? ['--use-gl=angle', '--use-angle=vulkan', '--ignore-gpu-blocklist'] : [];
   app = await electron.launch({ executablePath, args: [...args, '.'], cwd, timeout: 30_000, env: {
-    ...process.env, LANG: 'C', LC_ALL: 'C', QG_DESKTOP_TERMINAL_REPORT: diagnostics, QG_DESKTOP_TERMINALS_TEST: '1', QG_DESKTOP_TERMINALS_TEST_HOME: home, QG_DESKTOP_EXTENSION_DIRS: '', QG_DESKTOP_TERMINAL_SENTINEL: 'not-for-the-program',
+    ...process.env, LANG: 'C', LC_ALL: 'C', QG_DESKTOP_TERMINAL_REPORT: diagnostics, QG_DESKTOP_TERMINALS_TEST: '1', QG_DESKTOP_TERMINALS_TEST_HOME: home, QG_DESKTOP_TERMINALS_TEST_DOM: disableWebgl ? '1' : '0', QG_DESKTOP_EXTENSION_DIRS: '', QG_DESKTOP_TERMINAL_SENTINEL: 'not-for-the-program',
     QG_DESKTOP_PROFILE_DIR: profile, QG_DESKTOP_USER_DATA_DIR: userData, QG_DESKTOP_LOG_DIR: join(directory, 'logs'),
     HOME: home, XDG_CONFIG_HOME: home,
     ...(windows ? { USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home } : {})
