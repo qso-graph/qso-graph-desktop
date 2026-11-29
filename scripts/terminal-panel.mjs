@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // P15's window cases, with no extensions and an empty home for qg-dxc.
 import { _electron as electron, expect as testExpect } from '@playwright/test';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { spawnSync } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { cargoPath, rustcPath } from './cargo-path.mjs';
 import { assertNoVisibleWindow } from './no-visible-window.mjs';
 import { expectDomColors, expectWebglColors, loseWebglContext, preserveWebglPixels, webglCanvas } from './terminal-colors.mjs';
+import { prepareTerminalFixture } from './terminal-fixture.mjs';
 import { listProcesses } from './platform-process.mjs';
 import { readRunRecord } from '../dist/main/process-run.js';
 import { sameProcess, systemProcessTable } from '../dist/main/process-platform.js';
@@ -22,13 +21,10 @@ const { scrollback } = JSON.parse(await readFile('data/program-limits.json', 'ut
 const binary = windows ? 'qg-terminal-fixture.exe' : 'qg-terminal-fixture';
 const platform = `${process.platform === 'darwin' ? 'mac' : windows ? 'win' : 'linux'}-${process.arch}`;
 const directory = await mkdtemp(join(tmpdir(), 'qg-terminal-panel-'));
-const cwd = join(directory, 'app');
 const home = join(directory, 'home');
 const profile = join(directory, 'profile');
 const userData = join(directory, 'chromium');
 const saved = join(userData, 'settings.json');
-const fixtures = join('packages', 'terminals-core', 'target', 'release', 'examples');
-const fixturePath = join(cwd, fixtures, binary);
 const table = systemProcessTable();
 await mkdir('report', { recursive: true });
 const diagnostics = await mkdtemp(resolve('report', 'terminal-panel-'));
@@ -37,6 +33,7 @@ const traceFile = join(diagnostics, 'ipc.jsonl');
 await writeFile(stderrFile, '');
 await writeFile(traceFile, '');
 let app;
+let cwd;
 
 async function fixtureIdentity() {
   // By file name: on Windows the program may be started from the temp folder's
@@ -223,24 +220,9 @@ async function contestRate(screen, keys) {
 }
 
 try {
-  await mkdir(cwd, { recursive: true });
-  await mkdir(home, { recursive: true });
+  cwd = await prepareTerminalFixture(directory, home, { QG_FIXTURE_STDERR: stderrFile });
   await mkdir(userData, { recursive: true });
-  await cp('dist', join(cwd, 'dist'), { recursive: true,
-    filter: source => resolve(source) !== resolve('dist/extensions') });
-  for (const entry of ['data', 'drizzle', 'package.json']) await cp(entry, join(cwd, entry), { recursive: true });
-  await mkdir(join(cwd, fixtures), { recursive: true });
-  const fixtureEnv = { stdio: 'inherit', env: { ...process.env, QG_FIXTURE_STDERR: stderrFile, QG_FIXTURE_HOME: home } };
-  const fixture = windows
-    ? spawnSync(await cargoPath(), ['build', '--offline', '--locked', '--release', '--no-default-features',
-      '--manifest-path', 'packages/terminals-core/Cargo.toml', '--target-dir', join(directory, 'target'),
-      '--example', 'qg-terminal-fixture'], fixtureEnv)
-    : spawnSync(await rustcPath(), ['--edition=2024', 'packages/terminals-core/examples/qg-terminal-fixture.rs',
-      '-o', fixturePath], fixtureEnv);
-  if (fixture.status !== 0) throw new Error('The test terminal program did not build.');
-  if (windows) await cp(join(directory, 'target', 'release', 'examples', binary), fixturePath);
   await cp(join('vendor', 'programs', platform), join(cwd, 'vendor', 'programs', platform), { recursive: true });
-  await symlink(resolve('node_modules'), join(cwd, 'node_modules'), windows ? 'junction' : 'dir');
 
   const page = await launch();
   const screenReader = await appearanceSwitch(page);

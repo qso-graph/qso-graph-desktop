@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// P3-screenshots (QGD-PRT-0103): a baseline per page per theme, captured for
-// KI7MT's approval. Approval is his; this produces them and fails when one
-// changes unexpectedly.
+// P3-screenshots (QGD-PRT-0103) and P15-screenshots (QGD-PRT-0115): page and
+// terminal panel captures in both themes. Comparison fails on a missing or
+// changed baseline. Approval is KI7MT's.
 //
 //   node scripts/screenshots.mjs            compare against baselines/
 //   node scripts/screenshots.mjs --approve  make what was captured the baseline
@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto';
 import { redact } from './report.mjs';
 import { colourCount, compare, decode, describeDiff, RENDER_TOLERANCE } from './png.mjs';
 import { assertNoVisibleWindow } from './no-visible-window.mjs';
+import { prepareTerminalFixture } from './terminal-fixture.mjs';
 
 // Who is approving. An agent passing --approve has to say so, and what it
 // writes lands in "awaiting" rather than in "approved": the register is the
@@ -148,6 +149,15 @@ const FIXTURE = { description: 'Home station', call: 'W1AW', start: '2026-01-01'
 const VIEW = { width: 1100, height: 740 };
 const THEMES = ['light', 'dark'];
 const PAGES = ['Home', 'Callsigns', 'Locations', 'Settings'];
+// Pin the renderer, profile, scale and text antialiasing across displays.
+const SCREENSHOT_ARGS = [
+  '.',
+  '--disable-gpu',
+  '--force-color-profile=srgb',
+  '--disable-lcd-text',
+  '--force-device-scale-factor=1',
+  '--disable-font-subpixel-positioning'
+];
 // Not a rail destination — an overlay opened from the status bar
 // (QGD-LOG-0013, QGD-FRM-0012) — so it is captured by opening it rather than
 // by navigating to it. Its own baseline, because it is where the logs, the
@@ -271,7 +281,90 @@ async function record(page, file, theme, masks = VOLATILE, { scroll = 'top', pan
     }
 }
 
+async function capturePanel(cwd, theme, home) {
+  // Start each theme with a fresh profile, with no saved panel layout or entries.
+  const userData = join(directory, `panel-${theme}`, 'chromium');
+  await mkdir(userData, { recursive: true });
+  await writeFile(join(userData, 'settings.json'), JSON.stringify({ theme }));
+  const app = await electron.launch({ args: SCREENSHOT_ARGS, cwd, timeout: 30_000, env: {
+    ...process.env,
+    LANG: 'C', LC_ALL: 'C', HOME: home, XDG_CONFIG_HOME: home,
+    ...(process.platform === 'win32' ? { USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home } : {}),
+    QG_DESKTOP_TERMINALS_TEST: '1',
+    QG_DESKTOP_TERMINALS_TEST_HOME: home,
+    QG_DESKTOP_TERMINALS_TEST_DOM: '1',
+    QG_DESKTOP_EXTENSION_DIRS: '',
+    QG_DESKTOP_PROFILE_DIR: join(directory, `panel-${theme}`, 'profile'),
+    QG_DESKTOP_USER_DATA_DIR: userData,
+    QG_DESKTOP_LOG_DIR: join(directory, `panel-${theme}`, 'logs')
+  } });
+  try {
+    const page = await app.firstWindow();
+    await assertNoVisibleWindow(app, page, 'panel screenshots');
+    await page.setViewportSize(VIEW);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    // The mask must cover the full line box. On Linux the inline time's
+    // bounding box can leave glyph pixels visible above it.
+    await page.evaluate(() => {
+      const sheet = document.styleSheets[0];
+      sheet.insertRule('#header-clock .clock-time { display: inline-block; }', sheet.cssRules.length);
+    });
+    await page.getByRole('button', { name: 'Show panel', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Desktop panel' });
+    await panel.getByRole('tab', { name: 'Terminals', exact: true }).click();
+    const terminals = panel.getByRole('tabpanel', { name: 'Terminals', exact: true });
+    const controller = terminals.getByRole('complementary', { name: 'Terminal controller' });
+    const start = terminals.getByRole('button', { name: 'Start Terminal test program', exact: true });
+    const screens = terminals.getByRole('group');
+
+    await expect(start).toBeVisible();
+    await expect(controller).toContainText('This test program makes no connections.');
+    await expect(terminals.getByText('Open a program to see it here.', { exact: true })).toBeVisible();
+    await expect(screens).toHaveCount(0);
+    await record(page, `panel-empty-${theme}.png`, theme);
+
+    async function startNamed(name) {
+      await start.click();
+      await controller.getByRole('button', { name: 'Rename Terminal test program', exact: true }).click();
+      await controller.getByLabel('Terminal name', { exact: true }).fill(name);
+      await controller.getByRole('button', { name: 'Save name', exact: true }).click();
+      const screen = terminals.getByRole('group', { name, exact: true });
+      await expect(screen).toBeVisible();
+      return screen;
+    }
+
+    // Assert the actual DOM renderer rows, so settling cannot accept a blank
+    // terminal while PTY output or a resize is still on its way.
+    const expectFixedScreen = screen => expect(screen.locator('.xterm-rows > div'))
+      .toContainText(['QG terminal test', 'Local fixture ready', 'Waiting for input']);
+    const running = controller.getByText('Running', { exact: true });
+    const first = await startNamed('QG Test Terminal 1');
+    await expect(screens).toHaveCount(1);
+    await expect(running).toHaveCount(1);
+    await expectFixedScreen(first);
+    await record(page, `panel-one-${theme}.png`, theme);
+
+    const second = await startNamed('QG Test Terminal 2');
+    await controller.getByRole('button', { name: 'Show QG Test Terminal 1 beside the current terminal', exact: true }).click();
+    await expect(screens).toHaveCount(2);
+    await expect(running).toHaveCount(2);
+    await expectFixedScreen(first);
+    await expectFixedScreen(second);
+    const left = await first.boundingBox();
+    const right = await second.boundingBox();
+    expect(left && right && left.y === right.y && left.x + left.width <= right.x,
+      'both terminal screens are laid out side by side').toBe(true);
+    await record(page, `panel-split-${theme}.png`, theme);
+  } finally {
+    await app.close();
+  }
+}
+
 try {
+  const panelDirectory = join(directory, 'panel-fixture');
+  const panelHome = join(panelDirectory, 'home');
+  const panelCwd = await prepareTerminalFixture(panelDirectory, panelHome, { QG_FIXTURE_SCREENSHOT: '1' });
+
   // Every extension starts off. The screens are of an
   // operator who has turned on the launch row, pinned in that order, so the
   // built-in extensions' pages are in the captures.
@@ -281,38 +374,7 @@ try {
     pins: ['conditions/conditions', 'astro/astro', 'pota/parks', 'adif-lookup/lookup']
   }));
   application = await electron.launch({
-    // Rendered the same way every time, rather than the way this display
-    // happens to render today. Without these, half the pixels differ between
-    // two runs that look identical: the differences are 1 or 2 out of 255,
-    // antialiasing and colour profile, and they are invisible to the eye and
-    // fatal to an exact comparison. Removing the variable is better than
-    // widening the comparison until it stops noticing.
-    args: [
-      '.',
-      // Software rendering: no GPU, so no difference between one and another.
-      '--disable-gpu',
-      // One colour profile, not the profile of whichever display the window
-      // opened on.
-      '--force-color-profile=srgb',
-      // Greyscale antialiasing. Subpixel antialiasing depends on the panel.
-      '--disable-lcd-text',
-      // One scale factor, not the scale of whichever display the window opened
-      // on. This machine drives more than one, and a window opening on a
-      // Retina panel one run and a 1x panel the next would rasterise the same
-      // layout differently.
-      //
-      // Honest about what this did and did not do: it was added while chasing
-      // the intermittent failure and it did NOT fix it — the suite still
-      // failed 4 runs in 8 afterwards, and the cause turned out to be the
-      // Applications inventory race handled below. It stays because it pins a
-      // real variable and provably changes nothing: all six baselines still
-      // match pixel for pixel with it in place.
-      '--force-device-scale-factor=1',
-      // Glyphs rasterised at whole pixels. Subpixel positioning makes the same
-      // text render differently depending on its fractional x, which is the
-      // other way a settled page differs between two runs.
-      '--disable-font-subpixel-positioning'
-    ],
+    args: SCREENSHOT_ARGS,
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -394,6 +456,7 @@ try {
     .toEqual(JSON.parse(await readFile('data/reference-sources.json', 'utf8')).resources.map(() => 'Not downloaded'));
 
   for (const theme of THEMES) {
+    await capturePanel(panelCwd, theme, panelHome);
     await rail('Settings').click();
     await page.getByRole('tab', { name: 'General', exact: true }).click();
     await page.getByLabel('Theme', { exact: true }).selectOption(theme);

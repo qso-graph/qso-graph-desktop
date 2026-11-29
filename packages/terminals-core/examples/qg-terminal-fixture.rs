@@ -5,6 +5,8 @@ use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+const SCREENSHOT: bool = option_env!("QG_FIXTURE_SCREENSHOT").is_some();
+
 fn pace(out: &mut impl Write) -> io::Result<()> {
     // Progress is a separate observation of successful PTY writes. The
     // fixture runs in the suite's temporary home and makes no connections.
@@ -37,7 +39,9 @@ fn diagnostic(message: &str) {
 
 fn main() -> ExitCode {
     std::panic::set_hook(Box::new(|panic| diagnostic(&format!("QG fixture {panic}"))));
-    diagnostic("QG fixture started");
+    if !SCREENSHOT {
+        diagnostic("QG fixture started");
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -135,6 +139,16 @@ fn run() -> io::Result<()> {
     let mut out = io::stdout().lock();
     if !std::env::args_os().skip(1).eq(["tui"]) {
         return Err(io::Error::other("Unexpected fixture arguments"));
+    }
+    if SCREENSHOT {
+        // Hide the cursor so opening a terminal cannot add a focus-dependent pixel.
+        write!(
+            out,
+            "\x1b[?25l\x1b[1mQG terminal test\x1b[0m\r\nLocal fixture ready\r\nWaiting for input"
+        )?;
+        out.flush()?;
+        io::copy(&mut io::stdin().lock(), &mut io::sink())?;
+        return Ok(());
     }
     #[cfg(windows)]
     std::fs::write("qg-terminal-start-size", console_size()?)?;
