@@ -132,9 +132,14 @@ async function checkColors({ disableWebgl }) {
   const accessible = screen.locator('.xterm-accessibility-tree');
   const screenReader = linux || await accessible.count() > 0;
   await expectColorText(screen, screenReader ? accessible : undefined);
-  await loseWebglContext(screen);
-  await expectDomColors(screen);
-  console.log('Terminal colors (WebGL context lost): DOM CSS.');
+  const afterLoss = await loseWebglContext(screen);
+  if (afterLoss === 'dom') {
+    await expectDomColors(screen);
+    console.log('Terminal colors (WebGL context lost, not restored): DOM CSS.');
+  } else {
+    await expectWebglColors(screen);
+    console.log('Terminal colors (WebGL context lost and restored): WebGL pixels.');
+  }
   await expectColorText(screen, screenReader ? accessible : undefined);
 }
 

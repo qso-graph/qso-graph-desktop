@@ -63,5 +63,18 @@ export async function loseWebglContext(screen) {
     if (!extension) throw new Error('The WebGL test needs WEBGL_lose_context.');
     extension.loseContext();
   });
-  await expect(webglCanvas(screen)).toHaveCount(0, { timeout: 10_000 });
+  // xterm.js waits about three seconds for a lost context to come back. Where it
+  // does (Windows, under ANGLE), WebGL carries on; where it does not, the panel
+  // falls back to the DOM renderer. Both are correct; the test says which.
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (await webglCanvas(screen).count() === 0) return 'dom';
+    const restored = await webglCanvas(screen).evaluate(canvas => {
+      const context = canvas.getContext('webgl2');
+      return Boolean(context) && !context.isContextLost();
+    }).catch(() => false);
+    if (restored && Date.now() > deadline - 6_000) return 'restored';
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  throw new Error('After the WebGL context was lost, the terminal neither recovered it nor fell back to the DOM.');
 }
