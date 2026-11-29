@@ -28,8 +28,11 @@ async function download(file) {
   throw new Error(`Too many redirects for ${file}.`);
 }
 
-async function cached(file, fetchMissing) {
-  try { return await readFile(join(root, file)); }
+// Kept under `local`, which names the version where the release's own name
+// does not: a cached SHA256SUMS.txt from an earlier pin must never check this
+// one's files.
+async function cached(file, fetchMissing, local = file) {
+  try { return await readFile(join(root, local)); }
   catch (error) {
     if (error.code !== 'ENOENT' || !fetchMissing) throw error;
     return download(file);
@@ -66,11 +69,12 @@ async function stage(platform, asset, sums, fetchMissing) {
 
 async function prepare(fetchMissing) {
   await mkdir(root, { recursive: true });
-  const sums = await cached('SHA256SUMS.txt', fetchMissing);
+  const sumsFile = `SHA256SUMS-${program.version}.txt`;
+  const sums = await cached('SHA256SUMS.txt', fetchMissing, sumsFile);
   for (const [platform, asset] of Object.entries(program.assets)) {
     await stage(platform, asset, sums.toString('utf8'), fetchMissing);
   }
-  if (fetchMissing) await writeFile(join(root, 'SHA256SUMS.txt'), sums);
+  if (fetchMissing) await writeFile(join(root, sumsFile), sums);
 }
 
 // electron-builder invokes this before copying resources into the app.

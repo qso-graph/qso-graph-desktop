@@ -26,7 +26,7 @@ export function parseProgramRegister(value: unknown): Program {
   const row: unknown = value[0];
   const platforms = Object.keys(releaseAssets) as ProgramPlatform[];
   if (!fields(row, ['id', 'name', 'version', 'args', 'connects', 'screenReader', 'assets'])
-    || row.id !== 'qg-dxc' || row.name !== 'QG DX Cluster' || row.version !== '0.7.0'
+    || row.id !== 'qg-dxc' || row.name !== 'QG DX Cluster' || row.version !== '0.7.1'
     || !Array.isArray(row.args) || row.args.length !== 1 || row.args[0] !== 'tui'
     || !line(row.connects, 1000) || !line(row.screenReader, 1000)) {
     throw new Error('The QG DX Cluster program row is invalid.');

@@ -2,15 +2,15 @@
   {
     "id": "qg-dxc",
     "name": "QG DX Cluster",
-    "version": "0.7.0",
+    "version": "0.7.1",
     "args": ["tui"],
     "connects": "Receives spots over Telnet from the cluster and Reverse Beacon Network nodes you list in its sources file. It sends your callsign to log in and sends no password. If you turn them on, it also connects to NOAA’s Space Weather Prediction Center and Parks on the Air over HTTPS.",
     "screenReader": "Screen readers read the terminal text as it appears.",
     "assets": {
-      "linux-arm64": { "file": "qg-dxc-0.7.0-linux-arm64.tar.gz", "sha256": "39d4ad71971eeadfae101213fb0bad45e335c33ea541b9dc4e0d97fc6820062e" },
-      "linux-x64": { "file": "qg-dxc-0.7.0-linux-x86_64.tar.gz", "sha256": "3f035bb35a18377e26cbfea48b696637913471f01e41c5efeed8e622d27f301c" },
-      "mac-arm64": { "file": "qg-dxc-0.7.0-macos-arm64.tar.gz", "sha256": "0e45214ecdba1aaa586a03906e37217414e02b86d96bda7646da0a3935158a85" },
-      "win-x64": { "file": "qg-dxc-0.7.0-windows-x86_64.zip", "sha256": "d4be97cf4cccc33feb9f1db3b02f902264797715af6cea720e286b6ea01ad2e7" }
+      "linux-arm64": { "file": "qg-dxc-0.7.1-linux-arm64.tar.gz", "sha256": "8a1cbf7d4041b9abed7621b8f3d2832882a10ed9b97a7956ddf93d1215ce1ab7" },
+      "linux-x64": { "file": "qg-dxc-0.7.1-linux-x86_64.tar.gz", "sha256": "7a10d3186534cf25d8a7f7107d876722bc89a3eb740aa742caf86d839cad7346" },
+      "mac-arm64": { "file": "qg-dxc-0.7.1-macos-arm64.tar.gz", "sha256": "db5586913be17213d4c39a6b0d48e2390f5333e280cc420e8108c788f719c8da" },
+      "win-x64": { "file": "qg-dxc-0.7.1-windows-x86_64.zip", "sha256": "5b61014e3028b6e6ff75c949ab72de4f838332f1d177bebe2b3c6f8957e31bfd" }
     }
   }
 ]

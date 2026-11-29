@@ -256,7 +256,7 @@
     <!-- The notes for this version, above the icons' credit,
          as Help → What's New opens them. -->
     <p class="about-whats-new"><button type="button" class="link-button" id="about-whats-new" onclick={onOpenWhatsNew}>What's New in {versionName(version)}</button></p>
-    <p class="hint">Includes QG DX Cluster 0.7.0, GPL-3.0-or-later. Source: qso-graph/qso-graph-dxcluster.</p>
+    <p class="hint">Includes QG DX Cluster 0.7.1, GPL-3.0-or-later. Source: qso-graph/qso-graph-dxcluster.</p>
     <p class="hint about-credit" id="about-credit">QSO Graph contributors. GPL-3.0-or-later.<br>{#each FONT_AWESOME_CREDIT.split('\n') as line, i (i)}{line}<br>{/each}</p>
   </section>
 

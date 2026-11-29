@@ -17,7 +17,7 @@ describe('the closed programs register', () => {
     const source = json('data/programs.json');
     const row = parseProgramRegister(source);
     expect(row.id).toBe('qg-dxc');
-    expect(row.version).toBe('0.7.0');
+    expect(row.version).toBe('0.7.1');
     expect(row.args).toEqual(['tui']);
     expect(Object.keys(row.assets)).toEqual(['linux-arm64', 'linux-x64', 'mac-arm64', 'win-x64']);
     for (const value of [
