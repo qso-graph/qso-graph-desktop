@@ -8,6 +8,7 @@
 // still saves, and the answer says its values could not be checked.
 import { randomUUID } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
+import type { NativeLibrary } from '../library-core/native.js';
 import { validateRecord, type Ruleset } from '../reference/validate.js';
 import type { Counties } from '../reference/counties.js';
 import { potaPark, potaParkLocation, sotaSummit, type referenceSchema } from './reference-schema.js';
@@ -18,7 +19,6 @@ import {
   type StationsBackup, type StationsView
 } from './station-contract.js';
 export { adifLocation } from './station-contract.js';
-import { gridOf } from './station-contract.js';
 
 export type Definitions = Ruleset | 'not loaded';
 
@@ -355,7 +355,7 @@ export async function summitOf(reference: Store<typeof referenceSchema>, code: s
 // editable before it is saved. A retired summit is still drafted, and says so:
 // saving it is refused, with the reason (QGD-REF-0018).
 export async function draftFromSummit(
-  reference: Store<typeof referenceSchema>, code: string, definitions: Definitions, now = new Date()
+  reference: Store<typeof referenceSchema>, code: string, definitions: Definitions, gridOf: NativeLibrary['gridOf'], now = new Date()
 ): Promise<ParkDraft | 'not found'> {
   const summit = await summitOf(reference, code);
   if (!summit) return 'not found';

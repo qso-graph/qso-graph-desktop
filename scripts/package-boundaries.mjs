@@ -12,7 +12,7 @@
 //
 // The direction, from QGD-REP-0006:
 //
-//   callsign-core, integrations-core, logging, reference, ui,
+//   callsign-core, integrations-core, library-core, logging, reference, ui,
 //   preload, extension-api                                   depend on no package
 //   callsigns, storage, integrations                         depend only on those
 //   main                                                     adds callsigns, storage, integrations, extension-api
@@ -34,6 +34,7 @@ export const ALLOWED = {
   // nothing of the product above it.
   'integrations-core': [],
   'terminals-core': [],
+  'library-core': [],
   'logging': [],
   'reference': [],
   'ui': [],
@@ -54,7 +55,7 @@ export const ALLOWED = {
   'terminals': ['terminals-core'],
   // The SQLite stores (QGD-ENG-0001). extension-api only for the shape of an
   // application id, which names a folder (QGD-ENG-0018).
-  'storage': ['extension-api', 'logging', 'reference'],
+  'storage': ['extension-api', 'library-core', 'logging', 'reference'],
   'main': ['logging', 'callsigns', 'storage', 'integrations', 'terminals', 'reference', 'callsign-core', 'ui', 'extension-api', 'extension-host'],
   'renderer': ['logging', 'callsigns', 'storage', 'integrations', 'terminals', 'reference', 'callsign-core', 'ui', 'main', 'extension-api']
 };

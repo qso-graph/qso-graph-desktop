@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('settings', Object.freeze({
 // status only, never the event, which would carry the sender.
 contextBridge.exposeInMainWorld('storage', Object.freeze({
   request: (command: unknown) => ipcRenderer.invoke('storage:request', command),
+  gridArea: (grid: string): Promise<unknown> => ipcRenderer.invoke('storage:request', { type: 'grid-area', grid }),
   onStatus: (listener: (status: unknown) => void) => {
     if (typeof listener !== 'function') return () => undefined;
     const handler = (_event: unknown, status: unknown) => listener(status);
