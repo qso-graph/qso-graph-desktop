@@ -164,6 +164,18 @@ else notes.push(`${scanned.length} dist entr(ies) read, including every source m
   }
 }
 
+// QG Storage loads the grid addon from the unpacked native files.
+const library = join('dist', 'native', 'library.node');
+try {
+  if (!asar.statFile(archive, library).unpacked || !(await lstat(join(`${archive}.unpacked`, library))).isFile()) {
+    failures.push('library.node is not an unpacked native library');
+  } else {
+    notes.push('library.node is present and unpacked for QG Storage');
+  }
+} catch {
+  failures.push('library.node is missing from the packaged application');
+}
+
 // QGD-PGM-0002 and QGD-PGM-0009: the native host and the pinned program
 // ship, while the test executable and release archives stay out.
 try {

@@ -127,6 +127,8 @@ qso-graph-desktop/
 └── tests/               unit tests
 ```
 
+See [Library core](docs/LIBRARY-CORE.md) for the Rust library binding and its Storage IPC path.
+
 ## Development patterns
 
 ### Reference check first

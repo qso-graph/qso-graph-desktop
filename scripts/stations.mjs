@@ -80,6 +80,13 @@ try {
   await expect(page.locator('#parks-not-downloaded')).toBeVisible();
   await expect(page.locator('#active-station')).toHaveText('No active location');
 
+  const area = await page.evaluate(() => window.storage.gridArea('DN13'));
+  expect(area).toMatchObject({ ok: true, gridArea: { south: 43, west: -118, north: 44, east: -116 } });
+  expect(await page.evaluate(() => window.storage.gridArea('DN 3'))).toMatchObject({ ok: true, gridArea: null });
+  expect(await page.evaluate(() => window.storage.gridArea(13))).toEqual({ ok: false, error: 'Invalid storage request.' });
+  expect(await page.evaluate(() => window.storage.request({ type: 'grid-area', grid: 'DN13', south: 43 })))
+    .toEqual({ ok: false, error: 'Invalid storage request.' });
+
   // ADIF's definitions, as the operator downloads them.
   const accepted = await page.evaluate(() => window.storage.request({ type: 'update-reference', resource: 'adif' }));
   expect(accepted, 'the ADIF download must be accepted').toMatchObject({ ok: true });
@@ -95,7 +102,7 @@ try {
   await expect.poll(() => page.evaluate(() => window.callsigns.request({ type: 'list' }).then(reply => reply.ok)),
     { message: 'the callsign service must start', timeout: 60_000 }).toBe(true);
   const made = await page.evaluate(async () => {
-    const made = await window.callsigns.request({ type: 'create', call: 'w1aw', description: 'qg-stations-fixture' });
+    const made = await window.callsigns.request({ type: 'create', call: 'q1abc', description: 'qg-stations-fixture' });
     const id = made.ok ? made.data.callsigns.find(entry => entry.description === 'qg-stations-fixture')?.id : undefined;
     return id ? window.callsigns.request({ type: 'set-active', id }) : made;
   });
@@ -103,7 +110,7 @@ try {
   // Made through the callsign service directly, so the window is reloaded to
   // read the callsigns as it does at start.
   await page.reload();
-  await expect(page.locator('#active-callsign')).toContainText('W1AW', { timeout: 30_000 });
+  await expect(page.locator('#active-callsign')).toContainText('Q1ABC', { timeout: 30_000 });
   await rail(page, 'Locations').click();
 
   // ---- P9-adif ---------------------------------------------------------
@@ -142,6 +149,8 @@ try {
   await field(page, 'MY_POTA_REF').fill('');
   // The county, from LoTW's list (QGD-STN-0010), from the grid: a square
   // that crosses a county line gives the choices.
+  await field(page, 'MY_GRIDSQUARE').fill('DN 3');
+  await expect(page.locator('#fill-county')).toBeDisabled();
   await field(page, 'MY_GRIDSQUARE').fill('DN13sm');
   await page.locator('#fill-county').click();
   const choices = page.getByRole('group', { name: 'Counties in the grid' });
@@ -166,7 +175,15 @@ try {
   await expect(page.locator('#station-name')).toHaveValue('Both grids');
   await page.locator('#save-station').click();
   await expect(page.locator('#station-name')).toHaveCount(0, { timeout: 30_000 });
-  expect((await status(page)).status.stations.list.find(station => station.name === 'Both grids').place).toEqual(both);
+  const bothGrids = (await status(page)).status.stations.list.find(station => station.name === 'Both grids');
+  expect(bothGrids.place).toEqual(both);
+  const acrossDateLine = await page.evaluate(async id => {
+    const saved = await window.storage.request({
+      type: 'save-station', station: { id, name: 'Both grids', place: { MY_VUCC_GRIDS: 'RJ90,AJ00' } }
+    });
+    return saved.ok ? window.storage.request({ type: 'set-active-station', id }) : saved;
+  }, bothGrids.id);
+  expect(acrossDateLine).toMatchObject({ ok: true, status: { stations: { activePosition: { latitude: 0.5, longitude: 180 } } } });
   await row(page, 'Both grids').getByRole('button', { name: 'Delete Both grids' }).click();
   await page.getByRole('button', { name: 'Delete location' }).click();
   await expect(row(page, 'Both grids')).toHaveCount(0, { timeout: 30_000 });
@@ -181,9 +198,10 @@ try {
   await expect(row(page, 'Car')).toBeVisible({ timeout: 30_000 });
   await row(page, 'Home').getByRole('button', { name: 'Make Home active' }).click();
   await expect(page.locator('#active-station')).toHaveText('Location: Home · DN13', { timeout: 30_000 });
+  expect((await status(page)).status.stations.activePosition).toEqual({ latitude: 43.5, longitude: -117 });
   await row(page, 'Car').getByRole('button', { name: 'Make Car active' }).click();
   await expect(page.locator('#active-station')).toHaveText('Location: Car · DN14', { timeout: 30_000 });
-  await expect(page.locator('#active-callsign')).toContainText('W1AW');
+  await expect(page.locator('#active-callsign')).toContainText('Q1ABC');
   // Making the callsign active again makes its default active with it.
   await page.evaluate(async () => {
     const list = await window.callsigns.request({ type: 'list' });

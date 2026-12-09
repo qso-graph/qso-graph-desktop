@@ -19,7 +19,7 @@
   import { caseAsTyped, type CaseRule } from '../../ui/typed-case.js';
   import ConfirmDialog from '../../ui/ConfirmDialog.svelte';
   import {
-    STATION_KINDS, isPotaReference, isSummitReference, gridBounds, isLotwPark, type Choice, type FieldProblem, type NamedReferences,
+    STATION_KINDS, isPotaReference, isSummitReference, isLotwPark, type Choice, type FieldProblem, type GridArea, type NamedReferences,
     type StationChoices, type ParkDraft, type Place, type Station, type StationDraft, type StationField,
     type StationKind, type StationsView
   } from '../../storage/station-contract.js';
@@ -48,7 +48,8 @@
     summitsLoaded?: boolean;
     onFromSummit?: (reference: string) => Promise<ParkDraft | string>;
     // The US counties at a position or over a grid square (QGD-STN-0010).
-    onCountiesAt?: (area: { south: number; west: number; north: number; east: number }) => Promise<{ counties: string[]; sections: Record<string, string> } | string>;
+    onGridArea?: (grid: string) => Promise<GridArea | undefined>;
+    onCountiesAt?: (area: GridArea) => Promise<{ counties: string[]; sections: Record<string, string> } | string>;
     // A park's or summit's page, in the browser (QGD-STN-0011).
     onOpenPage?: (command: LinkCommand) => void;
   }
@@ -56,6 +57,7 @@
     registerWork, onSyncTqsl = () => Promise.resolve('Sync from TQSL is unavailable.'), stations, callsignId, callsignLabel, parksLoaded, onSave, onDelete, onSetActive, onFromPark,
     onChoices = () => Promise.resolve(undefined),
     onLookUpParks = () => Promise.resolve(undefined),
+    onGridArea = () => Promise.resolve(undefined),
     onCountiesAt = () => Promise.resolve({ counties: [], sections: {} }),
     summitsLoaded = false,
     onFromSummit = () => Promise.resolve('SOTA summits are not downloaded.'),
@@ -231,7 +233,7 @@
     if (typed.includes(',')) return { MY_VUCC_GRIDS: typed };
     return { MY_GRIDSQUARE: typed };
   }
-  function gridOf(stored: Place | undefined): string {
+  function displayedGrid(stored: Place | undefined): string {
     return stored?.MY_VUCC_GRIDS ?? stored?.MY_GRIDSQUARE ?? '';
   }
 
@@ -245,7 +247,7 @@
     anotherPark = '';
     place = { ...(draft?.place ?? {}) };
     for (const field of GRID_FIELDS) delete place[field];
-    const grid = gridOf(draft?.place);
+    const grid = displayedGrid(draft?.place);
     if (grid) place.MY_GRIDSQUARE = grid;
     // What the Grid box showed, and the fields it came from: saved back as
     // they were unless the box is changed, so opening and saving a station
@@ -362,12 +364,26 @@
   let countyNote = $state('');
   let countyChoices = $state<string[]>([]);
   let countySections: Record<string, string> = {};
-  const countyGrid = $derived((place.MY_GRIDSQUARE ?? '').split(',')[0].trim());
+  const countyGrid = $derived(place.MY_GRIDSQUARE ?? '');
+  let countyPreview = $state<{ grid: string; area: GridArea }>();
   // The county, from LoTW's list (QGD-STN-0010): the
   // counties the grid's square reaches, and only one is filled in; where the
   // square crosses a county line the operator picks, or gives a longer grid.
   // A state already set is never changed.
-  const countyArea = $derived(countyGrid.length >= 4 ? gridBounds(countyGrid) : undefined);
+  const countyArea = $derived(countyPreview?.grid === countyGrid ? countyPreview.area : undefined);
+  $effect(() => {
+    const grid = countyGrid;
+    countyPreview = undefined;
+    countyNote = '';
+    countyChoices = [];
+    if (!editing || !grid || !stationsReady) return;
+    let current = true;
+    void onGridArea(grid).then(area => {
+      if (current && area) countyPreview = { grid, area };
+    });
+    return () => { current = false; };
+  });
+  const stationsReady = $derived(stations !== undefined);
   const countyName = (cnty: string) => cnty.slice(cnty.indexOf(',') + 1);
   function setCounty(cnty: string) {
     const state = cnty.slice(0, cnty.indexOf(','));
@@ -392,6 +408,7 @@
     const area = countyArea;
     if (!area) return;
     const answer = await onCountiesAt(area);
+    if (!editing || countyArea !== area) return;
     if (typeof answer === 'string') { countyNote = answer; return; }
     countySections = answer.sections;
     const found = answer.counties;
@@ -461,7 +478,7 @@
   // One line saying where it is: what an operator reads to tell two apart.
   function summary(station: Station): string {
     const parts = [
-      gridOf(station.place), station.place.MY_STATE, station.place.MY_POTA_REF, station.place.MY_SOTA_REF
+      displayedGrid(station.place), station.place.MY_STATE, station.place.MY_POTA_REF, station.place.MY_SOTA_REF
     ].filter(Boolean);
     return parts.length ? parts.join(' · ') : 'No place given yet';
   }

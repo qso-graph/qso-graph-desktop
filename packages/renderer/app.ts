@@ -8,9 +8,9 @@ import type { SettingsCommand, SettingsReply, ThemeChoice, UpdateTrack } from '.
 import { isUpdateState, isVersionChoices, type UpdateCommand } from '../main/update-contract.js';
 import { isWhatsNewNotes, versionAtStart, type VersionRecord } from '../main/whats-new-contract.js';
 import type { LogsCommand, LogsReply } from '../main/logs-contract.js';
-import { isStorageStatus, type StorageCommand, type StorageReply } from '../storage/storage-contract.js';
+import { isStorageReply, isStorageStatus, type StorageCommand, type StorageReply } from '../storage/storage-contract.js';
 import type { AreaProgram } from '../storage/area-entry.js';
-import type { FieldProblem, NamedReferences, ParkDraft, StationChoices, StationDraft } from '../storage/station-contract.js';
+import type { FieldProblem, GridArea, NamedReferences, ParkDraft, StationChoices, StationDraft } from '../storage/station-contract.js';
 import type { Level } from '../logging/logging.js';
 import { applyTheme, followSystem, isPinned, resolveTheme, type Appearance } from './theme.js';
 import { mount } from 'svelte';
@@ -44,6 +44,7 @@ declare global {
     };
     storage: {
       request(command: StorageCommand): Promise<StorageReply>;
+      gridArea(grid: string): Promise<StorageReply>;
       onStatus(listener: (status: unknown) => void): () => void;
     };
     extensions?: {
@@ -115,7 +116,7 @@ mount(Shell, {
   props: { terminals: (window as Window & { terminals?: TerminalBridge }).terminals,
     store: shell, home, onChooseTheme: setThemeChoice, onSetExtension: setExtensionEnabled, onUpdateReference: updateReference,
     ...(PLATFORM === 'linux' ? { onSetScreenReaderSupport: setScreenReaderSupport } : {}),
-    onSyncTqsl: syncTqsl, onSaveStation: saveStation, onDeleteStation: deleteStation, onSetActiveStation: setActiveStation, onStationFromPark: stationFromPark, onStationChoices: stationChoices, onLookUpParks: lookUpParks, onCountiesAt: countiesAt, onCloseUpdate: closeUpdate, onOpenWhatsNew: openWhatsNew, onCloseWhatsNew: closeWhatsNew, onStationFromSummit: stationFromSummit, onOpenPage: openPage, onAreaChoices: areaChoices, onAreaDefault: areaDefault, onSaveArea: saveArea,
+    onSyncTqsl: syncTqsl, onSaveStation: saveStation, onDeleteStation: deleteStation, onSetActiveStation: setActiveStation, onStationFromPark: stationFromPark, onStationChoices: stationChoices, onLookUpParks: lookUpParks, onGridArea: gridArea, onCountiesAt: countiesAt, onCloseUpdate: closeUpdate, onOpenWhatsNew: openWhatsNew, onCloseWhatsNew: closeWhatsNew, onStationFromSummit: stationFromSummit, onOpenPage: openPage, onAreaChoices: areaChoices, onAreaDefault: areaDefault, onSaveArea: saveArea,
     onSetLevel: setLogLevel, onExport: exportDiagnostics, onSetIntegration: setIntegration,
     onExportCallsigns: exportCallsigns, onInspectImport: inspectImport, onApplyImport: applyImport,
     onCreateCallsign: createCallsign, onSaveCredential: saveSetupCredential,
@@ -988,9 +989,18 @@ export async function stationChoices(entity: string | null, state: string | null
   return reply.ok ? reply.choices : undefined;
 }
 
+export async function gridArea(grid: string): Promise<GridArea | undefined> {
+  try {
+    const reply: unknown = await window.storage.gridArea(grid);
+    if (isStorageReply(reply) && reply.ok) return reply.gridArea ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // The US counties at a position or over a grid square, as LoTW names them
 // (QGD-STN-0010). A string is why there is no answer.
-export async function countiesAt(area: { south: number; west: number; north: number; east: number }):
+export async function countiesAt(area: GridArea):
   Promise<{ counties: string[]; sections: Record<string, string> } | string> {
   const reply = await stationRequest({ type: 'counties-at', ...area });
   if (!reply.ok) return reply.error;

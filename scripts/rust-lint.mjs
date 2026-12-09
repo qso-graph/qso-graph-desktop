@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { cargoPath } from './cargo-path.mjs';
 
 const cargo = await cargoPath();
-for (const crate of ['callsign-core', 'integrations-core', 'terminals-core']) {
+for (const crate of ['callsign-core', 'integrations-core', 'terminals-core', 'library-core']) {
   const manifest = `packages/${crate}/Cargo.toml`;
   for (const args of [
     ['fmt', '--manifest-path', manifest, '--check'],

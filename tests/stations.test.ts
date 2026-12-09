@@ -3,6 +3,8 @@
 // definitions. P9-record, P9-adif, P9-optional, P9-kind, P9-active, P9-pota,
 // P9-tqsl and P9-contract, as far as the storage package reaches them.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import type { NativeLibrary } from '../packages/library-core/native.js';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +28,8 @@ import {
 // slowly: four saves took 11.5 s there against vitest's 5 s default
 // (2026-10-22). A bound, still, so a hang fails rather than waits.
 vi.setConfig({ testTimeout: 30_000 });
+
+const { gridOf } = createRequire(import.meta.url)('../dist/native/library.node') as NativeLibrary;
 
 const MIGRATIONS = resolve('drizzle/state');
 const register = JSON.parse(readFileSync('data/reference-sources.json', 'utf8'));
@@ -434,7 +438,7 @@ describe('a portable location from a SOTA summit (QGD-REF-0018)', () => {
     const store = reference();
     try {
       await store.unit(db => db.insert(sotaSummit).values({ code: 'W7I/SI-001', ...summit }).run());
-      const made = await draftFromSummit(store, 'W7I/SI-001', ruleset, now);
+      const made = await draftFromSummit(store, 'W7I/SI-001', ruleset, gridOf, now);
       if (made === 'not found') throw new Error('no summit');
       expect(made.draft).toEqual({
         name: 'W7I/SI-001 Example Peak', kind: 'Portable',
@@ -449,10 +453,10 @@ describe('a portable location from a SOTA summit (QGD-REF-0018)', () => {
     const store = reference();
     try {
       await store.unit(db => db.insert(sotaSummit).values({ code: 'W7I/SI-002', ...summit, validTo: '2020-06-30' }).run());
-      const made = await draftFromSummit(store, 'W7I/SI-002', ruleset, now);
+      const made = await draftFromSummit(store, 'W7I/SI-002', ruleset, gridOf, now);
       if (made === 'not found') throw new Error('no summit');
       expect(made.note).toBe('SOTA retired W7I/SI-002 on 2020-06-30.');
-      expect(await draftFromSummit(store, 'W7I/SI-999', ruleset, now)).toBe('not found');
+      expect(await draftFromSummit(store, 'W7I/SI-999', ruleset, gridOf, now)).toBe('not found');
     } finally { store.close(); }
   });
 

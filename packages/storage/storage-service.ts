@@ -16,6 +16,10 @@ import { areaChoices, areaDefault, areaLocations, homeLocation, placesOf } from 
 import { parksNear, parksToActivate } from './activations.js';
 import { readFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { NativeLibrary } from '../library-core/native.js';
 import { createForwardingLogger } from '../logging/logger.js';
 import type { Register } from '../reference/register.js';
 import { countiesFrom, type Counties } from '../reference/counties.js';
@@ -34,6 +38,10 @@ import type { stateSchema } from './schema.js';
 import {
   type DatasetSummary, type StorageCommand, type StorageReply, type StorageStatus, validateStorageCommand
 } from './storage-contract.js';
+
+const require = createRequire(import.meta.url);
+const here = dirname(fileURLToPath(import.meta.url));
+const library = require(join(here, '..', 'native', 'library.node')) as NativeLibrary;
 
 const [, , root, stateMigrations, referenceDdl, registerFile, referenceCache, appVersion] = process.argv;
 const log = createForwardingLogger('storage', (line) => process.parentPort.postMessage({ log: line }));
@@ -179,7 +187,11 @@ async function referenceLists(): Promise<ReferenceLists> {
 
 async function reloadStations(): Promise<void> {
   if (!state) return;
-  stations = await viewStations(state, (await currentDefinitions()) !== 'not loaded');
+  const view = await viewStations(state, (await currentDefinitions()) !== 'not loaded');
+  const place = view.list.find(entry => entry.id === view.active)?.place;
+  const grid = place?.MY_GRIDSQUARE ?? place?.MY_VUCC_GRIDS;
+  const activePosition = grid === undefined ? null : library.gridPosition(grid);
+  stations = { ...view, ...(activePosition ? { activePosition } : {}) };
 }
 
 // A station command, answered once it is done. Every failure is reduced: a
@@ -214,6 +226,8 @@ async function stationCommand(command: Exclude<StorageCommand, { type: 'status' 
         ok: true, status: status(),
         choices: stationChoices(await currentDefinitions(), command.entity, command.state, await usCounties())
       };
+    case 'grid-area':
+      return { ok: true, status: status(), gridArea: library.gridBounds(command.grid, true) };
     case 'counties-at': {
       const list = await usCounties();
       if (!list) return { ok: false, error: 'The county list could not be read. Troubleshooting has the logs.' };
@@ -344,7 +358,7 @@ async function stationCommand(command: Exclude<StorageCommand, { type: 'status' 
       if (!reader || referenceStatus?.sota.summits.state !== 'loaded') {
         return { ok: false, error: 'SOTA summits are not downloaded. Download them in Settings, then try again.' };
       }
-      const summit = await draftFromSummit(reader, command.reference, await currentDefinitions());
+      const summit = await draftFromSummit(reader, command.reference, await currentDefinitions(), library.gridOf);
       if (summit === 'not found') return { ok: false, error: 'SOTA\'s summit list has no summit with that reference.' };
       return { ok: true, status: status(), park: summit };
     }

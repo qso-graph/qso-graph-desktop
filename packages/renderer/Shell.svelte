@@ -38,7 +38,7 @@
   import type { VersionChoice } from '../main/update-contract.js';
   import type { Level } from '../logging/logging.js';
   import type { BackupPart, ExportResult, ImportPreview, ImportResult } from '../callsigns/callsign-contract.js';
-  import type { FieldProblem, NamedReferences, ParkDraft, StationChoices, StationDraft } from '../storage/station-contract.js';
+  import type { FieldProblem, GridArea, NamedReferences, ParkDraft, StationChoices, StationDraft } from '../storage/station-contract.js';
 
   interface Props {
     store: ShellStore;
@@ -69,7 +69,8 @@
     onSaveArea: (area: readonly string[]) => Promise<boolean>;
     // A document or a park's or summit's page, in the browser (QGD-SEC-0009).
     onOpenPage: (command: LinkCommand) => void;
-    onCountiesAt: (area: { south: number; west: number; north: number; east: number }) => Promise<{ counties: string[]; sections: Record<string, string> } | string>;
+    onGridArea?: (grid: string) => Promise<GridArea | undefined>;
+    onCountiesAt: (area: GridArea) => Promise<{ counties: string[]; sections: Record<string, string> } | string>;
     onSetLevel: (level: Level) => Promise<boolean>;
     // Integrations (QGD-INT-0010): an adapter's port, network and senders.
     onSetIntegration: (adapter: string, port: number, network: string | null, allow: string[]) => Promise<string | undefined>;
@@ -99,7 +100,7 @@
   }
   const {
     store, home, onChooseTheme, onSetScreenReaderSupport, onSetExtension, onUpdateReference, onSetLevel, onExport, onSetIntegration,
-    onSyncTqsl, onSaveStation, onDeleteStation, onSetActiveStation, onStationFromPark, onStationChoices, onLookUpParks, onCountiesAt, onCloseUpdate, onOpenWhatsNew, onCloseWhatsNew, onStationFromSummit, onOpenPage, onAreaChoices, onAreaDefault, onSaveArea,
+    onSyncTqsl, onSaveStation, onDeleteStation, onSetActiveStation, onStationFromPark, onStationChoices, onLookUpParks, onGridArea, onCountiesAt, onCloseUpdate, onOpenWhatsNew, onCloseWhatsNew, onStationFromSummit, onOpenPage, onAreaChoices, onAreaDefault, onSaveArea,
     onCreateCallsign, onSaveCredential, onFinishSetup,
     onExportCallsigns, onInspectImport, onApplyImport, version, terminals,
     onSetUpdateCheck, onSetUpdateTrack, onCheckUpdates, onInstallUpdate, onRestartToUpdate, onOpenRelease,
@@ -350,6 +351,7 @@
         onFromPark={onStationFromPark}
         onChoices={onStationChoices}
         onLookUpParks={onLookUpParks}
+        {onGridArea}
         {onCountiesAt}
         {onOpenPage}
       />

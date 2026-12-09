@@ -57,8 +57,22 @@ export interface StationsView {
   // Callsign id to station id (QGD-STN-0005).
   defaults: Record<string, string>;
   active: string | null;
+  // Derived from the active Location's grid. Never stored with the Location.
+  activePosition?: GridPosition;
   // Whether ADIF's definitions were there to check values against.
   checked: boolean;
+}
+
+export interface GridPosition {
+  latitude: number;
+  longitude: number;
+}
+
+export interface GridArea {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
 }
 
 export interface FieldProblem {
@@ -125,6 +139,10 @@ function text(value: unknown, max: number): value is string {
   return true;
 }
 
+export function isStationFieldText(value: unknown): value is string {
+  return text(value, MAX_VALUE);
+}
+
 export function isStationId(value: unknown): value is string {
   return typeof value === 'string' && ID.test(value);
 }
@@ -170,7 +188,7 @@ export function isPotaReference(value: unknown): value is string {
 
 function isPlace(value: unknown): value is Place {
   if (!record(value) || !only(value, STATION_FIELDS)) return false;
-  return Object.values(value).every(entry => text(entry, MAX_VALUE) && entry.length > 0);
+  return Object.values(value).every(entry => isStationFieldText(entry) && entry.length > 0);
 }
 
 function isKind(value: unknown): value is StationKind {
@@ -195,11 +213,19 @@ export function isStationDraft(value: unknown): value is StationDraft {
 }
 
 export function isStationsView(value: unknown): value is StationsView {
-  if (!record(value) || !only(value, ['list', 'defaults', 'active', 'checked'])) return false;
+  if (!record(value) || !only(value, ['list', 'defaults', 'active', 'activePosition', 'checked'])) return false;
   if (!Array.isArray(value.list) || value.list.length > MAX_STATIONS || !value.list.every(isStation)) return false;
   if (!record(value.defaults) || Object.keys(value.defaults).length > MAX_STATIONS) return false;
   if (!Object.entries(value.defaults).every(([callsign, id]) => isCallsignId(callsign) && isStationId(id))) return false;
-  return (value.active === null || isStationId(value.active)) && typeof value.checked === 'boolean';
+  return (value.active === null || isStationId(value.active)) && typeof value.checked === 'boolean'
+    && (value.activePosition === undefined || (value.active !== null
+      && value.list.some(entry => entry.id === value.active) && isGridPosition(value.activePosition)));
+}
+
+function isGridPosition(value: unknown): value is GridPosition {
+  return record(value) && only(value, ['latitude', 'longitude'])
+    && typeof value.latitude === 'number' && Math.abs(value.latitude) <= 90
+    && typeof value.longitude === 'number' && Math.abs(value.longitude) <= 180;
 }
 
 export function isFieldProblems(value: unknown): value is FieldProblem[] {
@@ -284,82 +310,6 @@ export function isNamedReferences(value: unknown): value is NamedReferences {
   return record(value) && only(value, ['checked', 'found']) && typeof value.checked === 'boolean'
     && Array.isArray(value.found) && value.found.length <= 16 && value.found.every(entry =>
       record(entry) && only(entry, ['code', 'name']) && text(entry.code, 64) && text(entry.name, 200));
-}
-
-// The centre of a 2, 4, 6 or 8 character Maidenhead locator. Undefined for
-// anything else: the grid was checked against ADIF's definition when it was
-// saved, so this is a second line, not the first.
-// The area a Maidenhead grid covers: south, west, north and east edges in
-// degrees. Undefined for anything that is not one 2, 4, 6 or 8 character grid.
-export function gridBounds(grid: string | undefined): { south: number; west: number; north: number; east: number } | undefined {
-  if (!grid || grid.length % 2 !== 0 || grid.length < 2 || grid.length > 8) return undefined;
-  const upper = grid.toUpperCase();
-  let longitude = -180;
-  let latitude = -90;
-  // Each pair halves into finer cells: fields 20°×10°, squares 2°×1°,
-  // subsquares 5'×2.5', extended squares 30"×15".
-  const sizes = [[20, 10], [2, 1], [2 / 24, 1 / 24], [2 / 240, 1 / 240]];
-  for (let pair = 0; pair < upper.length / 2; pair += 1) {
-    const [width, height] = sizes[pair];
-    const a = upper[pair * 2];
-    const b = upper[pair * 2 + 1];
-    const letters = pair % 2 === 0;
-    const x = letters ? a.charCodeAt(0) - 65 : Number(a);
-    const y = letters ? b.charCodeAt(0) - 65 : Number(b);
-    const limit = pair === 0 ? 18 : letters ? 24 : 10;
-    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= limit || y >= limit) return undefined;
-    longitude += x * width;
-    latitude += y * height;
-  }
-  const [width, height] = sizes[upper.length / 2 - 1];
-  return { south: latitude, west: longitude, north: latitude + height, east: longitude + width };
-}
-
-export function gridCentre(grid: string | undefined): { latitude: number; longitude: number } | undefined {
-  const bounds = gridBounds(grid);
-  return bounds && { latitude: (bounds.south + bounds.north) / 2, longitude: (bounds.west + bounds.east) / 2 };
-}
-
-// The position a grid gives: the centre of one grid, or for the grids of a
-// line or corner ("DN13,DN14") the middle of their centres, which is the line
-// or the corner itself. Longitudes are unwrapped against the first before they
-// are averaged, so a pair across the date line (RJ90,AJ00) lands on it.
-export function gridPosition(grid: string | undefined): { latitude: number; longitude: number } | undefined {
-  if (!grid) return undefined;
-  const centres = grid.split(',').map(entry => gridCentre(entry.trim()));
-  if (centres.length === 0 || centres.some(centre => centre === undefined)) return undefined;
-  const known = centres as { latitude: number; longitude: number }[];
-  const first = known[0].longitude;
-  const unwrapped = known.map(centre => centre.longitude - 360 * Math.round((centre.longitude - first) / 360));
-  let longitude = unwrapped.reduce((sum, value) => sum + value, 0) / known.length;
-  if (longitude > 180) longitude -= 360;
-  if (longitude <= -180) longitude += 360;
-  return { latitude: known.reduce((sum, centre) => sum + centre.latitude, 0) / known.length, longitude };
-}
-
-// The Maidenhead grid holding a position, 2, 4, 6 or 8 characters
-// (the grid from latitude and longitude, as well as the other way
-// round). Letters for the field and subsquare are written as hams write
-// them: the field upper case, the subsquare lower. Undefined outside the
-// world's bounds.
-export function gridOf(latitude: number, longitude: number, length: 2 | 4 | 6 | 8 = 6): string | undefined {
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return undefined;
-  // The north pole and the antimeridian's east edge belong to the last cell.
-  let lon = Math.min(longitude + 180, 360 - 1e-9);
-  let lat = Math.min(latitude + 90, 180 - 1e-9);
-  const sizes = [[20, 10], [2, 1], [2 / 24, 1 / 24], [2 / 240, 1 / 240]];
-  let grid = '';
-  for (let pair = 0; pair < length / 2; pair += 1) {
-    const [width, height] = sizes[pair];
-    const x = Math.floor(lon / width);
-    const y = Math.floor(lat / height);
-    lon -= x * width;
-    lat -= y * height;
-    grid += pair === 0 ? String.fromCharCode(65 + x, 65 + y)
-      : pair === 2 ? String.fromCharCode(97 + x, 97 + y)
-      : `${x}${y}`;
-  }
-  return grid;
 }
 
 // Every Location, each callsign's default and the active one, as a restore

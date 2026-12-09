@@ -2,30 +2,19 @@
 // The active station as an extension may see it (QGD-HOM-0009, QGD-STN-0003).
 //
 // Built field by field rather than passed through, as personaBriefs is: an
-// extension is given the name, the grid, and a position in decimal degrees,
-// the centre of the grid square, which is all the position a Location holds
-// (a grid square is enough).
+// extension is given the name, the grid, and the position QG Storage derived
+// from that grid in decimal degrees.
 //
 // Pure, so every case is a unit test.
 import type { StationBrief } from '../extension-api/api-contract.js';
-import { gridPosition, type StationsView } from '../storage/station-contract.js';
-export { fromAdifLocation, gridCentre } from '../storage/station-contract.js';
-
-
-
-function positionOf(place: StationsView['list'][number]['place']): { latitude: number; longitude: number } | undefined {
-  return gridPosition(place.MY_GRIDSQUARE ?? place.MY_VUCC_GRIDS);
-}
+import type { StationsView } from '../storage/station-contract.js';
 
 export function activeStationBrief(view: StationsView | undefined): StationBrief | null {
   if (!view || view.active === null) return null;
   const station = view.list.find(entry => entry.id === view.active);
   if (!station) return null;
-  // A station on a grid line or corner names its grids in MY_VUCC_GRIDS and
-  // has no single MY_GRIDSQUARE: its grid is that list, and its position the
-  // middle of their centres, which is the line or the corner itself.
   const grid = station.place.MY_GRIDSQUARE ?? station.place.MY_VUCC_GRIDS;
-  const position = positionOf(station.place);
+  const position = view.activePosition;
   return {
     name: station.name,
     ...(grid ? { grid } : {}),

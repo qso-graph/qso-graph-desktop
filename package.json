@@ -198,7 +198,11 @@
     "@esbuild-kit/core-utils": {
       "esbuild": "0.25.12"
     },
-    "minimatch@>=7.0.0 <11.0.1": "11.0.5"
+    "minimatch@>=7.0.0 <11.0.8": "11.0.12",
+    "cross-spawn@>=7.0.0 <7.1.1": "7.1.2",
+    "ws@>=8.0.0 <8.23.0": "8.23.1",
+    "node-gyp@<13.0.0": "13.2.0",
+    "tar@<8.0.2": "8.1.5"
   },
   "homepage": "https://github.com/qso-graph/qso-graph-desktop",
   "allowScripts": {

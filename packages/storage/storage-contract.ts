@@ -16,7 +16,7 @@ import { AREA_ENTITIES, AREA_LOCATION, AREA_LOCATIONS, AREA_PROGRAMS, isAreaEntr
 import { ACTIVATION_PARKS, ACTIVATION_TEXT, NEAR_PARKS, type ActivationPark, type NearPark } from './activation-entry.js';
 import {
   isEntityCode, isNamedReferences, isSubdivisionCode, isFieldProblems, type NamedReferences, isParkDraft, isCallsignId, isPotaReference, isSummitReference, isStationChoices, isStationDraft,
-  isStationId, isStationsBackup, isStationsView, type FieldProblem, type ParkDraft, type StationChoices, type StationDraft, type StationsBackup, type StationsView
+  isStationFieldText, isStationId, isStationsBackup, isStationsView, type FieldProblem, type GridArea, type ParkDraft, type StationChoices, type StationDraft, type StationsBackup, type StationsView
 } from './station-contract.js';
 
 export const STORAGE_STATES = ['starting', 'ready', 'failed', 'unavailable'] as const;
@@ -137,6 +137,7 @@ export type StorageCommand =
   | { type: 'station-choices'; entity: string | null; state: string | null }
   // The names of the parks a MY_POTA_REF value names, from POTA's list.
   | { type: 'look-up-parks'; references: string }
+  | { type: 'grid-area'; grid: string }
   // The US counties in an area, in MY_CNTY form (QGD-STN-0010): a point when
   // south equals north and west equals east, otherwise a grid square's area.
   | { type: 'counties-at'; south: number; west: number; north: number; east: number };
@@ -144,7 +145,7 @@ export type StorageCommand =
 // A refused station says which fields and why, so the editor can show each
 // beside its own field. A park draft is what a station from a park would be.
 export type StorageReply =
-  | { ok: true; status: StorageStatus; saved?: string; park?: ParkDraft; choices?: StationChoices; named?: NamedReferences; counties?: string[]; sections?: Record<string, string>; adif?: AdifEntry[]; bands?: AdifBand[]; areaChoices?: AreaProgram[]; areaDefault?: string | null; toActivate?: ToActivate; areaLocations?: string[]; places?: AreaPlace[]; near?: Near; adifList?: AdifList | null; backup?: StationsBackup; restored?: number }
+  | { ok: true; status: StorageStatus; saved?: string; park?: ParkDraft; choices?: StationChoices; named?: NamedReferences; gridArea?: GridArea | null; counties?: string[]; sections?: Record<string, string>; adif?: AdifEntry[]; bands?: AdifBand[]; areaChoices?: AreaProgram[]; areaDefault?: string | null; toActivate?: ToActivate; areaLocations?: string[]; places?: AreaPlace[]; near?: Near; adifList?: AdifList | null; backup?: StationsBackup; restored?: number }
   | { ok: false; error: string; problems?: FieldProblem[] };
 
 // The parks nearest the operator (Near Me), and where they are.
@@ -296,7 +297,7 @@ export function isStorageReply(value: unknown): value is StorageReply {
     // adif and bands were missing here, so every ADIF search and band list
     // QG Storage answered was refused as malformed; each layer's own tests
     // passed (found in use: Parks On the Air showed no bands).
-    return only(value, ['ok', 'status', 'saved', 'park', 'choices', 'named', 'counties', 'sections', 'adif', 'bands', 'areaChoices', 'areaDefault', 'toActivate', 'areaLocations', 'places', 'near', 'adifList', 'backup', 'restored']) && isStorageStatus(value.status)
+    return only(value, ['ok', 'status', 'saved', 'park', 'choices', 'named', 'gridArea', 'counties', 'sections', 'adif', 'bands', 'areaChoices', 'areaDefault', 'toActivate', 'areaLocations', 'places', 'near', 'adifList', 'backup', 'restored']) && isStorageStatus(value.status)
       && (value.backup === undefined || isStationsBackup(value.backup))
       && (value.restored === undefined || (Number.isInteger(value.restored) && (value.restored as number) >= 0))
       && (value.adifList === undefined || value.adifList === null || isAdifList(value.adifList))
@@ -313,6 +314,7 @@ export function isStorageReply(value: unknown): value is StorageReply {
         && Object.entries(value.sections).every(([county, code]) => county.length <= 64 && typeof code === 'string' && /^[A-Z]{1,4}$/.test(code))))
       && (value.counties === undefined || (Array.isArray(value.counties) && value.counties.length <= 200
         && value.counties.every(county => typeof county === 'string' && county.length <= 64)))
+      && (value.gridArea === undefined || value.gridArea === null || isGridArea(value.gridArea))
       && (value.named === undefined || isNamedReferences(value.named))
       && (value.choices === undefined || isStationChoices(value.choices))
       && (value.saved === undefined || isStationId(value.saved))
@@ -323,6 +325,15 @@ export function isStorageReply(value: unknown): value is StorageReply {
       && (value.problems === undefined || isFieldProblems(value.problems));
   }
   return false;
+}
+
+function isGridArea(value: unknown): value is GridArea {
+  if (!record(value) || !only(value, ['south', 'west', 'north', 'east'])) return false;
+  const { south, west, north, east } = value;
+  return typeof south === 'number' && typeof north === 'number'
+    && typeof west === 'number' && typeof east === 'number'
+    && south >= -90 && north <= 90 && west >= -180 && east <= 180
+    && north > south && east > west && north - south <= 1 && east - west <= 2;
 }
 
 // Exactly one of the commands above, with exactly its own fields. A command
@@ -379,6 +390,8 @@ export function validateStorageCommand(value: unknown): value is StorageCommand 
     case 'station-choices':
       return exactly(['type', 'entity', 'state']) && (value.entity === null || isEntityCode(value.entity))
         && (value.state === null || isSubdivisionCode(value.state));
+    case 'grid-area':
+      return exactly(['type', 'grid']) && isStationFieldText(value.grid);
     case 'counties-at': {
       // At most a 4-character grid square, 2 by 1 degrees: what a Location's
       // grid can be, and a bound on the work one command can ask for.
